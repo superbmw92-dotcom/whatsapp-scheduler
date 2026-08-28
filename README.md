@@ -101,11 +101,10 @@ names can change. The extension degrades gracefully:
 1. **Floating button turns red/yellow** — hover it for the reason
 2. Refresh the WhatsApp Web tab (fixes most issues)
 3. Still broken? Open DevTools console on WhatsApp Web and run
-   `diag-probe.js` (repo root) — it reports which internal API broke
-   (IndexedDB stores, Store.Chat, header selectors)
-4. `window.__WA__.health()` shows exactly which module is missing;
-   module-name candidates live in `injected/main-world.js`
-   (`safeRequireFirst` lists) — add the new name there
+   `window.__WA__.health()` — it reports which internal API broke
+   (IndexedDB stores, Store.Chat, header selectors). Module-name
+   candidates live in `injected/main-world.js` (`safeRequireFirst`
+   lists) — add the new name there
 
 ## Project layout
 
@@ -138,13 +137,13 @@ spike-extension/
 │   ├── watcher.resolve.test.js    6 tests: hydration race, parallel retry
 │   ├── popup.refresh.test.js  6 tests: cache vs fresh merge rules
 │   └── popup.autofill.test.js 7 tests: userTouched guard, edit-mode lock-out
-├── diag-probe.js              Console diagnostic (paste into WhatsApp Web)
 └── icon{16,48,128}.png
 ```
 
 ## Running tests
 
 ```bash
+cd spike-extension
 node --test tests/datetime.test.js tests/schedule.test.js tests/background.wiring.test.js tests/watcher.resolve.test.js tests/popup.refresh.test.js tests/popup.autofill.test.js
 ```
 

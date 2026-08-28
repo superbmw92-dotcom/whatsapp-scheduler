@@ -1,0 +1,134 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WA Scheduler</title>
+<style>
+  :root {
+    --fg: #e6edf3;
+    --muted: #8b949e;
+    --bg: #0d1117;
+    --panel: #161b22;
+    --border: #30363d;
+    --accent: #25d366;
+    --accent-hover: #20bd5c;
+    --danger: #f85149;
+    --warn: #d29922;
+    --ok: #3fb950;
+    --info: #58a6ff;
+  }
+  html, body {
+    margin: 0; padding: 0;
+    font: 13px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: var(--fg); background: var(--bg);
+    min-height: 100%;
+  }
+  body {
+    /* Allow popup to be tall - Edge respects width, height grows with content */
+    width: 420px;
+    min-height: 540px;
+  }
+  h1 { font-size: 14px; margin: 0; padding: 12px 14px; border-bottom: 1px solid var(--border); display: flex; align-items: center; gap: 6px; }
+  h1::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+  .current { padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--panel); }
+  .current-label { font-size: 11px; text-transform: uppercase; color: var(--muted); letter-spacing: 0.5px; }
+  .current-name { font-size: 14px; font-weight: 600; margin-top: 2px; }
+  .current-wid { font-size: 11px; color: var(--muted); margin-top: 2px; font-family: monospace; word-break: break-all; }
+  .current-wid.missing { color: var(--warn); }
+  .current .fill { margin-top: 6px; font-size: 11px; color: var(--info); cursor: pointer; background: none; border: none; padding: 0; text-decoration: underline; }
+  .form { padding: 10px 14px; border-bottom: 1px solid var(--border); }
+  .form label { display: block; font-size: 11px; color: var(--muted); margin-top: 8px; }
+  .form label:first-child { margin-top: 0; }
+  .form input, .form textarea {
+    width: 100%; box-sizing: border-box; background: var(--bg); color: var(--fg);
+    border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px;
+    font: inherit; margin-top: 3px;
+  }
+  .form textarea { height: 56px; resize: vertical; font-family: inherit; }
+  .form .row { display: flex; gap: 6px; margin-top: 10px; }
+  .btn {
+    flex: 1; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--panel); color: var(--fg); cursor: pointer; font: inherit;
+  }
+  .btn:hover { background: var(--border); }
+  .btn-primary { background: var(--accent); border-color: var(--accent); color: #062c19; font-weight: 600; }
+  .btn-primary:hover { background: var(--accent-hover); }
+  .btn-danger:hover { background: var(--danger); border-color: var(--danger); }
+  .status { padding: 6px 14px; font-size: 11px; color: var(--muted); min-height: 18px; }
+  .status.error { color: var(--danger); }
+  .status.ok { color: var(--ok); }
+  ul.jobs { list-style: none; margin: 0; padding: 0; }
+  ul.jobs li {
+    padding: 8px 14px; border-top: 1px solid var(--border); font-size: 12px;
+    display: grid; grid-template-columns: 1fr auto; gap: 4px 8px;
+  }
+  ul.jobs li .meta { font-size: 10px; color: var(--muted); }
+  ul.jobs li .text { grid-column: 1 / 3; white-space: pre-wrap; word-break: break-word; }
+  ul.jobs li .actions { display: flex; gap: 4px; align-items: flex-start; }
+  ul.jobs li .actions button {
+    background: transparent; border: 1px solid var(--border); color: var(--muted);
+    border-radius: 4px; padding: 2px 6px; font-size: 10px; cursor: pointer;
+  }
+  ul.jobs li .actions button:hover { color: var(--fg); border-color: var(--fg); }
+  ul.jobs li .actions .danger:hover { color: var(--danger); border-color: var(--danger); }
+  .badge { display: inline-block; padding: 1px 6px; border-radius: 10px; font-size: 10px; font-weight: 600; text-transform: uppercase; }
+  .badge.pending { background: #1f6feb44; color: var(--info); }
+  .badge.sent { background: #23863644; color: var(--ok); }
+  .badge.failed { background: #da363344; color: var(--danger); }
+  .badge.missed { background: #9e6a0344; color: var(--warn); }
+  .badge.cancelled { background: #6e768144; color: var(--muted); }
+  .empty { padding: 18px 14px; text-align: center; color: var(--muted); font-size: 12px; }
+  .tip { padding: 8px 14px; font-size: 10px; color: var(--muted); border-top: 1px solid var(--border); background: var(--panel); }
+</style>
+</head>
+<body>
+<h1>WA Scheduler</h1>
+
+<div class="current">
+  <div class="current-label">Now scheduling for</div>
+  <div class="current-name" id="currentName">—</div>
+  <div class="current-wid" id="currentWid"></div>
+  <div class="row" style="margin-top:6px">
+    <button class="btn" id="pickBtn" style="flex:1;padding:4px 8px;font-size:11px">Pick chat from recent...</button>
+    <button class="btn" id="currentBtn" style="flex:1;padding:4px 8px;font-size:11px" hidden>Use current chat</button>
+  </div>
+</div>
+
+<div id="picker" hidden style="border-top:1px solid var(--border); max-height:240px; overflow-y:auto;">
+  <div style="padding:8px 14px; font-size:11px; color:var(--muted)">Recent chats from WhatsApp Web</div>
+  <ul id="chatList" style="list-style:none; margin:0; padding:0;"></ul>
+</div>
+
+<div class="form">
+  <label>Chat ID <span style="opacity:.6">(auto-fills from current chat, or paste manually)</span></label>
+  <input id="chatId" placeholder="60123456789@c.us or 1203...@g.us">
+
+  <label>Message</label>
+  <textarea id="text" placeholder="Type the message to schedule..."></textarea>
+
+  <label>Send at (your local time)</label>
+  <input id="at" type="text" placeholder="MM/DD/YYYY hh:mm AM/PM" autocomplete="off">
+
+  <div class="row">
+    <button class="btn btn-primary" id="scheduleBtn">Schedule</button>
+    <button class="btn" id="sendNowBtn">Send now</button>
+  </div>
+</div>
+
+<div class="status" id="status"></div>
+
+<ul class="jobs" id="jobs"></ul>
+
+<div class="tip" id="tip" style="display:flex; align-items:center; gap:6px;">
+  <label for="jobFilter" style="margin:0; white-space:nowrap;">Show:</label>
+  <select id="jobFilter" style="flex:0 0 auto; background:var(--bg); color:var(--fg); border:1px solid var(--border); border-radius:4px; font:inherit; font-size:10px; padding:2px 4px;">
+    <option value="">All chats</option>
+  </select>
+  <span style="flex:1">If auto-fill fails, paste a chat id: <code>601...@c.us</code> / <code>1203...@g.us</code>.</span>
+</div>
+
+<script src="lib/datetime.js"></script>
+<script src="picker.js"></script>
+<script type="module" src="popup.js"></script>
+</body>
+</html>

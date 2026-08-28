@@ -109,7 +109,12 @@ names can change. The extension degrades gracefully:
 ## Project layout
 
 ```
-spike-extension/
+.
+├── README.md                  This file
+├── docs/
+│   └── INSTALL.md             Friend-facing install guide (non-dev)
+├── dev-tools/                 Dev scripts (icon generator, IDB probes)
+└── spike-extension/
 ├── manifest.json              MV3 manifest (v0.6.2)
 ├── background.js              Service worker: alarms, job state machine,
 │                              notifications, re-injection, health relay
@@ -189,3 +194,21 @@ this for spam; that is what gets accounts banned.
 
 Multi-user/tenancy, recurring schedules, templates, bulk sending,
 timezone-aware recipients, offline (server-side) sending.
+
+## Sharing with friends
+
+If a friend wants to use this extension: clone the repo (or grab the
+ZIP you build per release) and follow **[docs/INSTALL.md](docs/INSTALL.md)**.
+The guide assumes zero developer background — it walks through Load
+unpacked step by step. The friend ends up with their own isolated
+extension instance; jobs are per-browser-profile via `chrome.storage.local`,
+so your data is not visible to them and theirs is not visible to you.
+
+To make a sharable release ZIP from a clean working tree:
+
+```bash
+python scripts/build-friend-zip.py
+```
+
+(See `scripts/build-friend-zip.py` — it strips `.git/`, `.hermes/`,
+`_mps_tmp/`, `node_modules/`, and `IDEA.md` automatically.)

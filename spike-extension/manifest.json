@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "WA Scheduler",
-  "version": "0.6.2",
+  "version": "0.6.4",
   "description": "Schedule WhatsApp messages to be sent at a future date/time. Single-user tool, drives your real WhatsApp Web session.",
   "permissions": [
     "storage",
@@ -34,14 +34,14 @@
   "content_scripts": [
     {
       "matches": ["https://web.whatsapp.com/*"],
-      "js": ["lib/watcher-resolve.classic.js", "injected/main-world.js"],
+      "js": ["lib/read-header.classic.js", "lib/watcher-resolve.classic.js", "injected/main-world.js"],
       "run_at": "document_idle",
       "world": "MAIN",
       "all_frames": false
     },
     {
       "matches": ["https://web.whatsapp.com/*"],
-      "js": ["lib/datetime.js", "picker.js", "content-bridge.js", "floating-button.js"],
+      "js": ["lib/datetime.js", "lib/pending-filter.classic.js", "picker.js", "content-bridge.js", "floating-button.js"],
       "run_at": "document_idle",
       "all_frames": false
     }

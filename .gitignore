@@ -21,6 +21,11 @@ dev-tools/probes/
 # Node
 spike-extension/node_modules/
 spike-extension/.npm/
+# npm dev-only deps for tests (linkedom). Tests need to be runnable via
+# `npm test` in the dev repo, but the manifest/lockfile are not needed
+# in the public repo — friends run the extension from Edge, not npm.
+spike-extension/package.json
+spike-extension/package-lock.json
 
 # Build artefacts
 *.zip
@@ -29,3 +34,9 @@ spike-extension/.npm/
 
 # Local-only docs that don't belong in the public repo
 IDEA.md
+
+# Throwaway scratch files created during interactive sessions
+# (e.g. ".commit-msg-draft.txt" used as a commit message scratchpad
+# while grilling a release — never part of the project).
+/.*.txt
+!README.md

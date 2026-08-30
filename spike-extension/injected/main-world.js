@@ -22,7 +22,7 @@
   globalThis.__WA_LOAD_MAIN__ = true;
 })();
 
-const VERSION = '0.6.2';
+const VERSION = '0.6.4';
 
 // MARK: self-bootstrap
 // When the SW force-reinjects this file, the browser may skip re-executing
@@ -360,15 +360,26 @@ const VERSION = '0.6.2';
   }
 
   function readHeaderName() {
-    const header = document.querySelector(
-      '[data-testid="conversation-header"], [data-tab="8"]'
-    );
-    if (!header) return null;
+    // Prefer the pure lib (lib/read-header.classic.js) loaded BEFORE
+    // this script in manifest.json. It anchors on `#main`, so the
+    // title comes from the active conversation header ONLY — never
+    // the sidebar — which fixes the "modal freezes at wrong chat" bug
+    // reported 2026-08-30 (the old fallback `querySelectorAll('[title]')`
+    // grabbed sidebar row titles).
+    const lib = globalThis.__WA_READ_HEADER__;
+    if (lib && typeof lib.readHeaderName === 'function') {
+      return lib.readHeaderName({ root: document });
+    }
 
-    // Narrow selectors from observed WA Web builds. Each is a leaf node that
-    // contains only the chat title or subject text. Require at least 3 chars
-    // so we don't latch onto a React placeholder ("r", empty node) before
-    // the actual title has rendered.
+    // Fallback (kept for very old builds where the lib didn't load).
+    // Same shape as before, but with the wide `[title]` scan REMOVED so
+    // we don't reintroduce the sidebar-latch bug. If we can't read the
+    // active header, return null — the UI will show "(no chat
+    // selected)" instead of a wrong name.
+    const main = document.querySelector('#main');
+    if (!main) return null;
+    const header = main.querySelector('header');
+    if (!header) return null;
     const narrow = [
       '[data-testid="conversation-info-header-chat-title"]',
       '[data-testid="conversation-subtitle"]',
@@ -377,19 +388,12 @@ const VERSION = '0.6.2';
     for (const sel of narrow) {
       const nodes = header.querySelectorAll(sel);
       for (const n of nodes) {
-        const t = (n.getAttribute('title') || n.textContent || '').trim();
+        const t = (n.getAttribute && (n.getAttribute('title') || '').trim())
+          || (n.textContent || '').trim();
         if (t && t.length >= 3) return t;
       }
     }
-
-    // Last-resort: scan all spans and pick the longest non-trivial title.
-    let best = null;
-    header.querySelectorAll('[title]').forEach((el) => {
-      const t = (el.getAttribute('title') || '').trim();
-      if (!t || t.length < 3) return;
-      if (t.length > (best?.length || 0)) best = t;
-    });
-    return best;
+    return null;
   }
 
   let lastReportedWid = null;

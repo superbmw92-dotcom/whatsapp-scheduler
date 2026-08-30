@@ -43,6 +43,13 @@ EXCLUDE_FILE_NAMES = {
     ".DS_Store",
     "Thumbs.db",
     "desktop.ini",
+    # dev-only: linkedom (tests/) and the npm manifest that introduced it.
+    # Friends don't need either; tests stay runnable via `npm test` only
+    # in the dev repo. See tests/header-read.test.js header for context.
+    "package.json",
+    "package-lock.json",
+    # scratch / session leftovers; never part of the project.
+    ".commit-msg-draft.txt",
 }
 
 

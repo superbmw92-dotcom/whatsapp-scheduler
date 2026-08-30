@@ -5,7 +5,9 @@ to be sent later — directly inside your real, logged-in WhatsApp Web session.
 Built as a personal automation tool in the style of Blueticks: no servers,
 no bulk sending, no second phone number.
 
-**Current version: 0.6.2**
+**Current version: 0.6.4**
+
+See [CHANGELOG.md](CHANGELOG.md) for what changed in this release.
 
 ---
 
@@ -115,7 +117,7 @@ names can change. The extension degrades gracefully:
 │   └── INSTALL.md             Friend-facing install guide (non-dev)
 ├── dev-tools/                 Dev scripts (icon generator, IDB probes)
 └── spike-extension/
-├── manifest.json              MV3 manifest (v0.6.2)
+├── manifest.json              MV3 manifest (v0.6.4)
 ├── background.js              Service worker: alarms, job state machine,
 │                              notifications, re-injection, health relay
 ├── content-bridge.js          Isolated-world bridge (chrome.runtime ↔ page)
@@ -141,7 +143,11 @@ names can change. The extension degrades gracefully:
 │   ├── background.wiring.test.js  6 tests: SW job lifecycle w/ mocked chrome
 │   ├── watcher.resolve.test.js    6 tests: hydration race, parallel retry
 │   ├── popup.refresh.test.js  6 tests: cache vs fresh merge rules
-│   └── popup.autofill.test.js 7 tests: userTouched guard, edit-mode lock-out
+│   ├── popup.autofill.test.js 7 tests: userTouched guard, edit-mode lock-out
+│   ├── pending-filter.test.js  6 tests: per-chat wid filter for modal jobs list
+│   ├── wiring.test.js         6 tests: addListener/removeListener pairing,
+│                              currentChat funnel invariant, classic-mirror sync
+│   └── header-read.test.js    6 tests: anchored on #main, sidebar isolation
 └── icon{16,48,128}.png
 ```
 
@@ -149,10 +155,10 @@ names can change. The extension degrades gracefully:
 
 ```bash
 cd spike-extension
-node --test tests/datetime.test.js tests/schedule.test.js tests/background.wiring.test.js tests/watcher.resolve.test.js tests/popup.refresh.test.js tests/popup.autofill.test.js
+node --test tests/datetime.test.js tests/schedule.test.js tests/background.wiring.test.js tests/watcher.resolve.test.js tests/popup.refresh.test.js tests/popup.autofill.test.js tests/pending-filter.test.js tests/wiring.test.js tests/header-read.test.js
 ```
 
-53 tests. Run after touching scheduling logic, the service worker, the
+71 tests, zero npm dependencies. Run after touching scheduling logic, the service worker, the
 picker's date math, the current-chat watcher, or the popup's auto-fill
 behavior.
 

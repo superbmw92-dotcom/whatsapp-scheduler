@@ -231,6 +231,17 @@
   let modalRoot = null;
   let currentChat = null;
   let refreshTimer = null;
+  // Track whether the user has manually typed into the Chat ID input.
+  // Mirrors popup.js's chatIdUserTouched flag; same rule (see
+  // lib/popup-autofill.js in the popup) - auto-fill backs off
+  // permanently once the user has touched the field.
+  let chatIdUserTouched = false;
+  // Module-level handle for the currentChat broadcast listener so
+  // closeModal() can removeListener with the same reference. Without
+  // the symmetric removeListener the modal leaks a listener every
+  // time it opens, and after a few opens the broadcast handler fires
+  // for closed modals - classic "forgot to unhook" bug.
+  let currentChatListener = null;
 
   function el(tag, attrs = {}, children = []) {
     const e = document.createElement(tag);
@@ -262,6 +273,30 @@
       clearInterval(refreshTimer);
       refreshTimer = null;
     }
+    // Symmetric remove: the listener openModal added must come off
+    // before modalRoot disappears, otherwise a stray broadcast after
+    // close still hits the (now stale) handler. The
+    // tests/wiring.test.js static check enforces this pairing.
+    if (currentChatListener) {
+      try { chrome.runtime.onMessage.removeListener(currentChatListener); } catch (_) {}
+      currentChatListener = null;
+    }
+  }
+
+  // Single setter for `currentChat` so the wiring rule "every write
+  // triggers a render" is enforced in ONE place. Direct assignments
+  // elsewhere are an anti-pattern: the openModal fallback chain
+  // (steps 1-4 below) and the broadcast listener all funnel here.
+  // Why this matters: if a future caller sets currentChat without
+  // going through applyCurrentChat, the pending list silently freezes
+  // at the previous chat - the exact bug the wiring test guards.
+  function applyCurrentChat(newChat) {
+    currentChat = newChat || null;
+    // If the modal is up, re-render so the user sees the switch. We
+    // always call refreshJobs() (not just renderJobs with the cached
+    // list) so a job that landed in the last 4s of polling is
+    // reflected - this matches popup.js's broadcast behaviour.
+    if (modalRoot) refreshJobs();
   }
 
   async function openModal() {
@@ -271,7 +306,7 @@
     // Step 1: try SW cache (set by the MAIN-world watcher).
     try {
       const r = await chrome.runtime.sendMessage({ type: 'getCurrentChat' });
-      if (r && r.ok) currentChat = r.chat || null;
+      if (r && r.ok) applyCurrentChat(r.chat || null);
     } catch (_) { /* ignore */ }
 
     // Step 2: if SW cache didn't yield a wid, ask WA Web MAIN world
@@ -282,7 +317,7 @@
       try {
         const r = await chrome.runtime.sendMessage({ type: 'getCurrentChatFresh' });
         if (r && r.ok && r.chat && r.chat.wid) {
-          currentChat = r.chat;
+          applyCurrentChat(r.chat);
         }
       } catch (_) { /* ignore */ }
     }
@@ -315,7 +350,7 @@
             || recentChats.find((c) => c.name && headerTitle.startsWith(c.name))
             || recentChats.find((c) => c.name && c.name.startsWith(headerTitle));
           if (hit && hit.wid) {
-            currentChat = { wid: hit.wid, name: hit.name, isGroup: hit.isGroup };
+            applyCurrentChat({ wid: hit.wid, name: hit.name, isGroup: hit.isGroup });
           }
         }
       } catch (_) { /* ignore */ }
@@ -355,7 +390,14 @@
       recentChats.forEach((c) => {
         const li = el('li', {
           style: 'padding:6px 14px; border-top:1px solid #30363d; cursor:pointer; font-size:12px;',
-          onclick: () => { chatIdInput.value = c.wid; textInput.focus(); },
+          onclick: () => {
+            chatIdInput.value = c.wid;
+            // Picker click is intentional - same lock-out as popup.js's
+            // picker click handler. Once the user has picked, the input
+            // is theirs and auto-fill backs off.
+            chatIdUserTouched = true;
+            textInput.focus();
+          },
         }, [
           el('div', { style: 'font-weight:600' }, [c.name]),
           el('div', { style: 'font-size:10px; color:#8b949e; font-family:monospace' },
@@ -375,17 +417,57 @@
       statusEl.className = 'status' + (kind ? ' ' + kind : '');
     };
 
+    // Mirror of popup.js's renderCurrent(): refresh the top "Now
+    // scheduling for" header AND the Chat ID input from the latest
+    // currentChat. Used when the user switches chats in WA Web while
+    // the modal is open (the broadcast listener below calls this).
+    //
+    // Auto-fill rule (kept inline here rather than imported - this
+    // is a classic content script and popup-autofill.js is ESM):
+    //   - no currentChat OR no wid  → leave input alone, show "(no
+    //     wid resolved)" in the header
+    //   - user has touched the input → leave input alone (but DO
+    //     refresh the header text, so the user can see what chat
+    //     they switched to)
+    //   - input already shows this wid → no-op (avoid moving caret)
+    //   - otherwise → fill the input
+    //
+    // This mirrors lib/popup-autofill.js's decideChatIdAutoFill().
+    // If that file changes, change here too. The popup tests
+    // (tests/popup.autofill.test.js) cover the rule spec; this
+    // inline copy is the consumer.
+    function renderCurrent() {
+      const chatName = currentChat?.name || '(no chat selected)';
+      const chatWid = currentChat?.wid || '';
+      const hasWid = !!chatWid;
+      nameEl.textContent = chatName;
+      widEl.textContent = hasWid ? chatWid : '(no wid resolved - pick below or paste manually)';
+      widEl.className = 'current-wid' + (hasWid ? '' : ' missing');
+      if (chatIdInput.readOnly) return;
+      if (!hasWid) return;
+      if (chatIdUserTouched) return;
+      if (chatIdInput.value === chatWid) return;
+      chatIdInput.value = chatWid;
+    }
+
     // Slice 10: filter jobs to the current chat (exact wid match). When no
     // current chat is resolved, fall back to showing everything.
+    // Uses the lib/pending-filter mirror (loaded as a classic content
+    // script before this one) so the rule is testable in node:test;
+    // falls back to the inlined backup if the mirror never loaded
+    // (e.g. cache mismatch - same pattern as the modal's WAPicker
+    // fallback at the bottom of openModal).
     function jobsForView(jobs) {
-      if (currentChat && currentChat.wid) {
-        const filtered = jobs.filter((j) => j.chatId === currentChat.wid);
-        if (filtered.length || jobs.length === 0) return filtered;
-        // Current chat has no jobs - still show only its (empty) list, but
-        // hint the user that other chats have tasks.
-        return filtered;
+      const filterApi = globalThis.__WA_PENDING_FILTER__;
+      if (filterApi && typeof filterApi.applyPendingChatFilter === 'function') {
+        return filterApi.applyPendingChatFilter(jobs, currentChat);
       }
-      return jobs;
+      // Inlined fallback - KEEP IN SYNC with lib/pending-filter.js.
+      const list = Array.isArray(jobs) ? jobs : [];
+      const wid = currentChat && typeof currentChat.wid === 'string' && currentChat.wid.length > 0
+        ? currentChat.wid : null;
+      if (!wid) return list.slice();
+      return list.filter((j) => j && j.chatId === wid);
     }
 
     async function refreshJobs() {
@@ -462,6 +544,9 @@
       chatIdInput.value = job.chatId;
       chatIdInput.readOnly = true;
       chatIdInput.style.opacity = '0.55';
+      // Pre-populated by edit-mode is intentional - lock auto-fill
+      // out for the duration. Same pattern as popup.js startEdit().
+      chatIdUserTouched = true;
       textInput.value = job.text || '';
       const d = new Date(job.at);
       atInput.value = WADate.formatInputValue(d);
@@ -474,7 +559,10 @@
       editingJob = null;
       chatIdInput.readOnly = false;
       chatIdInput.style.opacity = '';
-      textInput.value = '';
+      chatIdInput.value = '';
+      // Re-arm auto-fill: input is empty and we want broadcasts to
+      // fill it again. Same pattern as popup.js cancelEdit().
+      chatIdUserTouched = false;
       const dt = new Date(Date.now() + 5 * 60 * 1000);
       dt.setSeconds(0, 0);
       atInput.value = WADate.formatInputValue(dt);
@@ -552,6 +640,10 @@
       } catch (e) { setStatus('send error: ' + e.message, 'error'); }
     }
 
+    // Lock auto-fill once the user types into the Chat ID input.
+    // Mirrors popup.js's `$('chatId').addEventListener('input', ...)`.
+    chatIdInput.addEventListener('input', () => { chatIdUserTouched = true; });
+
     const scheduleBtn = el('button', { class: 'btn btn-primary', onclick: schedule }, ['Schedule']);
     const sendNowBtn = el('button', { class: 'btn', onclick: sendNow }, ['Send now']);
     const normalRow = el('div', { class: 'row' }, [scheduleBtn, sendNowBtn]);
@@ -587,6 +679,23 @@
 
     modalRoot = backdrop;
     document.body.appendChild(backdrop);
+    // ===== Wire up broadcast listener (Q1+Q2) =====
+    // The MAIN-world watcher posts currentChat events whenever the
+    // user switches chats inside WA Web. The bridge forwards them to
+    // the SW, which broadcasts type:'currentChat' to every extension
+    // context. Without this listener, the modal's currentChat freezes
+    // at modal-open time and the pending list keeps showing the old
+    // chat's jobs (the exact bug from the screenshot).
+    currentChatListener = (msg) => {
+      if (msg && msg.type === 'currentChat') {
+        applyCurrentChat(msg.chat || null);
+        renderCurrent();
+      }
+    };
+    chrome.runtime.onMessage.addListener(currentChatListener);
+    // First render uses the latest currentChat we resolved at
+    // open-time. After this point, every broadcast re-renders.
+    renderCurrent();
     // Datetime picker on the modal's Send-at input. If WAPicker isn't
     // loaded (cache mismatch), skip the picker rather than crash the
     // whole modal - text input still works for typing time manually.

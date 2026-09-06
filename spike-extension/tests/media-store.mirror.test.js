@@ -75,6 +75,19 @@ test('Both files reference the same objectStore name', () => {
   assert.equal(esmStore, classicStore);
 });
 
+// IDB-connection-loss retry: the classic mirror caches _dbPromise but
+// the browser closes that connection on pagehide / visibilitychange.
+// Operations on a closed connection throw InvalidStateError, which
+// the classic mirror now recovers from by evicting the cache and
+// retrying once. This test verifies the recovery code path exists.
+test('classic mirror recovers from InvalidStateError via retry', () => {
+  const classic = read(CLASSIC);
+  assert.match(classic, /InvalidStateError/);
+  assert.match(classic, /withRetry/);
+  assert.match(classic, /pagehide/);
+  assert.match(classic, /visibilitychange/);
+});
+
 test('Both files reference the same DB_VERSION', () => {
   const esm = read(ESM);
   const classic = read(CLASSIC);

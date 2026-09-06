@@ -94,6 +94,30 @@ const VERSION = '0.6.4';
       safeRequire('WAWebGetEphemeralFieldsMsgActionsUtils') ||
       null;
 
+    // Media pipeline (image attachments, v0.7.0).
+    // Verified against wwebjs src/util/Injected/Utils.js + Store.js
+    // (ponytail-dispatch 2026-09-06). Canonical: WAWebMediaMmsV4Upload.
+    // Legacy alias seen in some builds: WAWebMediaUpload. prepRawMedia
+    // (the inner prep step called by processMediaData) lives in
+    // WAWebPrepRawMedia (per wwebjs issue #2074 the legacy name was
+    // 'prepRawMedia' exported from a module literally called by that
+    // symbol, hence the safeRequireFirst). We resolve the upload module
+    // explicitly because the previous safeRequireFirst chain ended at
+    // SendMessage — adding these after is the natural extension.
+    const MediaUpload = safeRequireFirst([
+      'WAWebMediaMmsV4Upload',
+      'WAWebMediaUpload',
+    ]);
+    Store.MediaUpload = MediaUpload?.module || null;
+    Store._mediaUploadResolvedName = MediaUpload?.name || null;
+
+    const MediaPrep = safeRequireFirst([
+      'WAWebPrepRawMedia',
+      'WAWebMediaPrep',
+    ]);
+    Store.MediaPrep = MediaPrep?.module || null;
+    Store._mediaPrepResolvedName = MediaPrep?.name || null;
+
     return !!Store.SendMessage;
   }
 
@@ -133,6 +157,84 @@ const VERSION = '0.6.4';
       t: parseInt(Date.now() / 1000),
       isNewMsg: true,
       type: 'chat',
+      ...(Store.EphemeralFields?.getEphemeralFields?.(chat) || {}),
+    };
+
+    const [msgPromise] = Store.SendMessage.addAndSendMsgToChat(chat, message);
+    await msgPromise;
+    return { ok: true, msgId: msgKey._serialized };
+  }
+
+  // Send an image attachment (JPEG / PNG) to a chat.
+  // Mirrors sendMessage's chatWid / chat / from / msgKey bootstrap, then
+  // delegates the upload to WA Web's internal media pipeline. Verbatim
+  // shape sourced from wwebjs src/util/Injected/Utils.js + Client.js
+  // (ponytail-dispatch 2026-09-06).
+  //
+  // NOT used by newsletters (@newsletter JID) — those need
+  // uploadUnencryptedMedia instead of processMediaData. Out of scope for
+  // v1 (Blueticks Pro and wwebjs both gate newsletters on a separate
+  // code path); add a check here if/when newsletter support lands.
+  async function sendImage(chatId, blob, mime, caption) {
+    if (!Store.SendMessage) exposeStore();
+    if (!Store.WidFactory || !Store.SendMessage) {
+      throw new Error('WA Scheduler: WA Web modules not available');
+    }
+    if (!Store.MediaUpload || typeof Store.MediaUpload.processMediaData !== 'function') {
+      throw new Error('WA Scheduler: MediaUpload module not available — cannot send image');
+    }
+
+    const chatWid = Store.WidFactory.createWid(chatId);
+    if (!chatWid) throw new Error('invalid chatId: ' + chatId);
+
+    const chat =
+      Store.Chat?.get?.(chatWid) ||
+      (await Store.FindOrCreateChat?.findOrCreateLatestChat?.(chatWid))?.chat;
+    if (!chat) throw new Error('chat not found: ' + chatId);
+
+    const from = Store.User?.getMaybeMePnUser?.() || Store.User?.getMaybeMeLidUser?.();
+    if (!from) throw new Error('logged-out user');
+
+    const newId = await Store.MsgKey.newId();
+    const msgKey = new Store.MsgKey({
+      from, to: chat.id, id: newId, selfDir: 'out',
+    });
+
+    // Upload pipeline: processMediaData does OpaqueData + prepRawMedia +
+    // uploadMedia internally. The returned `mediaData` object is spread
+    // into the message we hand to addAndSendMsgToChat — see wwebjs's
+    // Injected.sendMessage helper for the exact field set.
+    //
+    // asDocument/asSticker/asGif/asPtt all false for v1 image. forceMediaHd
+    // false: HD images upload larger files for no visual gain in chat.
+    const mediaData = await Store.MediaUpload.processMediaData(blob, {
+      asDocument: false,
+      asSticker: false,
+      asGif: false,
+      asPtt: false,
+      forceMediaHd: false,
+    });
+
+    const message = {
+      id: msgKey,
+      ack: 0,
+      body: caption || '',
+      from,
+      to: chat.id,
+      local: true,
+      self: 'out',
+      t: parseInt(Date.now() / 1000),
+      isNewMsg: true,
+      type: 'image',
+      // Spread the full mediaData object — wwebjs copies these specific
+      // fields (clientUrl, directPath, mediaKey, filehash, encFilehash,
+      // uploadhash, size, streamingSidecar, firstFrameSidecar, mimetype)
+      // into the message it builds. Skipping any one of them makes the
+      // recipient see a broken image.
+      ...mediaData,
+      // caption lives on the message as body (set above); some older
+      // builds also want it on mediaData — harmless to duplicate.
+      ...(caption ? { caption } : {}),
       ...(Store.EphemeralFields?.getEphemeralFields?.(chat) || {}),
     };
 
@@ -505,6 +607,7 @@ const VERSION = '0.6.4';
   window.__WA__ = {
     version: VERSION,
     sendMessage,
+    sendImage,
     status,
     health,
     getCurrentChat() {
@@ -533,7 +636,30 @@ const VERSION = '0.6.4';
       if (data.type === 'status') result = status();
       else if (data.type === 'health') result = health();
       else if (data.type === 'send') {
-        result = await sendMessage(data.chatId, data.text, data.media);
+        // Send with optional image. When mediaId is present, read the
+        // blob from extension-owned IDB, send it, then delete the entry
+        // (best-effort — failure to delete is logged but doesn't fail
+        // the send). Send path: sendImage(chatId, blob, mime, caption).
+        if (data.mediaId) {
+          const mediaApi = globalThis.__WA_MEDIA_STORE__;
+          if (!mediaApi) {
+            throw new Error('media-store not loaded (lib/media-store.classic.js missing?)');
+          }
+          const rec = await mediaApi.getMedia(data.mediaId);
+          if (!rec) throw new Error('media not found in IDB: ' + data.mediaId);
+          try {
+            result = await sendImage(data.chatId, rec.blob, rec.mime, data.caption || '');
+          } finally {
+            // Best-effort cleanup. If this fails (e.g. IDB was wiped by
+            // a manual clear), the user will see a stale record next
+            // time they open the popup — not a hard failure.
+            try { await mediaApi.deleteMedia(data.mediaId); } catch (delErr) {
+              try { console.warn('[WA Scheduler] deleteMedia after send failed:', delErr); } catch (_) {}
+            }
+          }
+        } else {
+          result = await sendMessage(data.chatId, data.text);
+        }
       } else if (data.type === 'getCurrentChat') {
         result = window.__WA__.getCurrentChat();
       } else if (data.type === 'getCurrentChatAsync') {

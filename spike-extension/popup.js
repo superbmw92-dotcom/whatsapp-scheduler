@@ -212,7 +212,7 @@ function renderJobs(jobs) {
 // ===== Edit mode (popup) =====
 let editingJob = null;
 
-function startEdit(job) {
+async function startEdit(job) {
   editingJob = job;
   const chatIdInput = $('chatId');
   chatIdInput.value = job.chatId;

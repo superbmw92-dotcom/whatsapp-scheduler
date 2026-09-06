@@ -48,9 +48,13 @@ test('sendImage function is defined as async', () => {
   assert.match(src, /async\s+function\s+sendImage\s*\(/);
 });
 
-test('sendImage uses Store.MediaUpload.processMediaData', () => {
+test('sendImage uses Store.MediaUpload.uploadMedia (real WA Web API)', () => {
+  // ponytail-dispatch 2026-09-06 initially reported processMediaData
+  // (a wwebjs JS-layer wrapper), but a real-WA-Web probe showed the
+  // underlying webpack module exposes uploadMedia(blob) directly. We
+  // call the webpack module — not the wwebjs wrapper.
   const src = read();
-  assert.match(src, /Store\.MediaUpload\.processMediaData/);
+  assert.match(src, /Store\.MediaUpload\.uploadMedia/);
 });
 
 test('sendImage spreads mediaData into the message (not a manual field pick)', () => {
@@ -91,10 +95,10 @@ test('sendImage takes (chatId, blob, mime, caption) — signature match', () => 
   assert.match(src, /async\s+function\s+sendImage\s*\(\s*chatId\s*,\s*blob\s*,\s*mime\s*,\s*caption\s*\)/);
 });
 
-test('sendImage guards on MediaUpload missing with a clear error', () => {
+test('sendImage guards on MediaUpload.uploadMedia missing with a clear error', () => {
   const src = read();
   const sendImageSection = src.split(/async\s+function\s+sendImage/)[1] || '';
-  assert.match(sendImageSection, /MediaUpload module not available/);
+  assert.match(sendImageSection, /MediaUpload\.uploadMedia not available/);
 });
 
 test('postMessage send handler dispatches by mediaId presence', () => {
@@ -136,16 +140,13 @@ test('sendImage is exposed on window.__WA__ for DevTools probing', () => {
   assert.match(src, /window\.__WA__\s*=\s*\{[\s\S]*?sendImage/);
 });
 
-test('processMediaData is called with v1-safe option flags', () => {
-  // All four "as*" toggles must be explicit false so a future change to
-  // the option set is visible in code review. forceMediaHd must be false.
+test('uploadMedia is called with the blob as the single argument', () => {
+  // uploadMedia(blob) — 1 arg. A future change to the call signature
+  // (e.g. adding options) should be visible in code review. Pin the
+  // single-arg shape so reviewers see it.
   const src = read();
   const sendImageSection = src.split(/async\s+function\s+sendImage/)[1] || '';
-  assert.match(sendImageSection, /asDocument:\s*false/);
-  assert.match(sendImageSection, /asSticker:\s*false/);
-  assert.match(sendImageSection, /asGif:\s*false/);
-  assert.match(sendImageSection, /asPtt:\s*false/);
-  assert.match(sendImageSection, /forceMediaHd:\s*false/);
+  assert.match(sendImageSection, /Store\.MediaUpload\.uploadMedia\(\s*blob\s*\)/);
 });
 
 test('sendImage body sets caption on the message (when caption is provided)', () => {

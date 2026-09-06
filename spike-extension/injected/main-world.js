@@ -22,7 +22,7 @@
   globalThis.__WA_LOAD_MAIN__ = true;
 })();
 
-const VERSION = '0.6.4';
+const VERSION = '0.7.0';
 
 // MARK: self-bootstrap
 // When the SW force-reinjects this file, the browser may skip re-executing
@@ -167,21 +167,32 @@ const VERSION = '0.6.4';
 
   // Send an image attachment (JPEG / PNG) to a chat.
   // Mirrors sendMessage's chatWid / chat / from / msgKey bootstrap, then
-  // delegates the upload to WA Web's internal media pipeline. Verbatim
-  // shape sourced from wwebjs src/util/Injected/Utils.js + Client.js
-  // (ponytail-dispatch 2026-09-06).
+  // delegates the upload to WA Web's internal media pipeline.
+  //
+  // Pipeline (verified on real WA Web build, 2026-09-06):
+  //   WAWebMediaMmsV4Upload.uploadMedia(blob) -> mediaData
+  //     (internally does OpaqueData wrap + WAWebPrepRawMedia.prepRawMedia +
+  //      uploads to WhatsApp servers, returns mediaKey / directPath / etc.)
+  //   addAndSendMsgToChat(chat, { ...mediaData, type:'image', body:caption })
+  //     -> message is enqueued; recipient renders image + caption.
+  //
+  // ponytail-dispatch 2026-09-06 initially reported wwebjs's
+  // processMediaData(blob, opts) as the entry point, but a real-WA-Web
+  // probe (see %TEMP%/probe-wa-web-media-modules.txt run, 2026-09-06)
+  // showed that WA Web's own window.require('WAWebMediaMmsV4Upload')
+  // exposes uploadMedia directly (1 arg) — processMediaData is the
+  // wwebjs JS-layer wrapper, not the webpack module. We use the
+  // webpack module directly.
   //
   // NOT used by newsletters (@newsletter JID) — those need
-  // uploadUnencryptedMedia instead of processMediaData. Out of scope for
-  // v1 (Blueticks Pro and wwebjs both gate newsletters on a separate
-  // code path); add a check here if/when newsletter support lands.
+  // uploadUnencryptedMedia instead of uploadMedia. Out of scope for v1.
   async function sendImage(chatId, blob, mime, caption) {
     if (!Store.SendMessage) exposeStore();
     if (!Store.WidFactory || !Store.SendMessage) {
       throw new Error('WA Scheduler: WA Web modules not available');
     }
-    if (!Store.MediaUpload || typeof Store.MediaUpload.processMediaData !== 'function') {
-      throw new Error('WA Scheduler: MediaUpload module not available — cannot send image');
+    if (!Store.MediaUpload || typeof Store.MediaUpload.uploadMedia !== 'function') {
+      throw new Error('WA Scheduler: MediaUpload.uploadMedia not available — cannot send image');
     }
 
     const chatWid = Store.WidFactory.createWid(chatId);
@@ -200,20 +211,12 @@ const VERSION = '0.6.4';
       from, to: chat.id, id: newId, selfDir: 'out',
     });
 
-    // Upload pipeline: processMediaData does OpaqueData + prepRawMedia +
-    // uploadMedia internally. The returned `mediaData` object is spread
-    // into the message we hand to addAndSendMsgToChat — see wwebjs's
-    // Injected.sendMessage helper for the exact field set.
-    //
-    // asDocument/asSticker/asGif/asPtt all false for v1 image. forceMediaHd
-    // false: HD images upload larger files for no visual gain in chat.
-    const mediaData = await Store.MediaUpload.processMediaData(blob, {
-      asDocument: false,
-      asSticker: false,
-      asGif: false,
-      asPtt: false,
-      forceMediaHd: false,
-    });
+    // Upload pipeline. uploadMedia takes the raw blob and returns mediaData
+    // (clientUrl, deprecatedMms3Url, directPath, mediaKey, mediaKeyTimestamp,
+    // filehash, encFilehash, uploadhash, size, streamingSidecar,
+    // firstFrameSidecar, mimetype). We spread it into the message we
+    // hand to addAndSendMsgToChat.
+    const mediaData = await Store.MediaUpload.uploadMedia(blob);
 
     const message = {
       id: msgKey,
@@ -226,12 +229,12 @@ const VERSION = '0.6.4';
       t: parseInt(Date.now() / 1000),
       isNewMsg: true,
       type: 'image',
-      // Spread the full mediaData object — wwebjs copies these specific
-      // fields (clientUrl, directPath, mediaKey, filehash, encFilehash,
-      // uploadhash, size, streamingSidecar, firstFrameSidecar, mimetype)
-      // into the message it builds. Skipping any one of them makes the
-      // recipient see a broken image.
+      // Spread the full mediaData object — without these fields (directPath,
+      // mediaKey, filehash, etc.) the recipient sees a broken image.
       ...mediaData,
+      // Pin the MIME explicitly — some WA Web builds don't echo it back
+      // from uploadMedia.
+      mimetype: mime || mediaData.mimetype || 'image/jpeg',
       // caption lives on the message as body (set above); some older
       // builds also want it on mediaData — harmless to duplicate.
       ...(caption ? { caption } : {}),

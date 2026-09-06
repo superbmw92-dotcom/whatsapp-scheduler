@@ -55,7 +55,7 @@ try {
         await chrome.scripting.executeScript({
           target: { tabId: tab.id, allFrames: true },
           world: 'MAIN',
-          files: ['injected/main-world.js'],
+          files: ['lib/media-store.classic.js', 'injected/main-world.js'],
         });
       } catch (e) {
         console.warn('[WA Scheduler] main re-inject failed for tab', tab.id, e?.message);
@@ -73,7 +73,7 @@ try {
         await chrome.scripting.executeScript({
           target: { tabId: tab.id, allFrames: true },
           world: 'MAIN',
-          files: ['injected/main-world.js'],
+          files: ['lib/media-store.classic.js', 'injected/main-world.js'],
         });
         await chrome.scripting.executeScript({
           target: { tabId: tab.id, allFrames: true },
@@ -162,7 +162,7 @@ try {
         try {
           await chrome.scripting.executeScript({
             target: { tabId: tab.id, allFrames: true },
-            files: ['injected/main-world.js'], world: 'MAIN',
+            files: ['lib/media-store.classic.js', 'injected/main-world.js'], world: 'MAIN',
           });
           await chrome.scripting.executeScript({
             target: { tabId: tab.id, allFrames: true },

@@ -34,7 +34,7 @@
   "content_scripts": [
     {
       "matches": ["https://web.whatsapp.com/*"],
-      "js": ["lib/read-header.classic.js", "lib/watcher-resolve.classic.js", "injected/main-world.js"],
+      "js": ["lib/read-header.classic.js", "lib/watcher-resolve.classic.js", "lib/media-store.classic.js", "injected/main-world.js"],
       "run_at": "document_idle",
       "world": "MAIN",
       "all_frames": false

@@ -16,13 +16,17 @@
 // Idempotent guard: chrome.scripting.executeScript may inject this file
 // twice on already-open tabs (manifest auto-injects + SW re-injects).
 // Top-level const declarations throw SyntaxError on re-execution, so
-// we bail out after the first load.
+// we put VERSION inside this IIFE and bail out before declaring it.
+// This is the actual root cause of the duplicate-load failure the user
+// hit on 2026-09-06: VERSION was at the top level, the second execution
+// hit line 25 already-declared and SyntaxError'd the entire file, which
+// in turn broke popup.js's wire-up because the postMessage bridge
+// never initialised.
 (function () {
   if (globalThis.__WA_LOAD_MAIN__) return;
   globalThis.__WA_LOAD_MAIN__ = true;
+  globalThis.__WA_VERSION__ = '0.7.0';
 })();
-
-const VERSION = '0.7.0';
 
 // MARK: self-bootstrap
 // When the SW force-reinjects this file, the browser may skip re-executing
@@ -31,6 +35,7 @@ const VERSION = '0.7.0';
 // the current source string. This makes "reload extension" actually work on
 // already-open WA Web tabs without requiring F5.
 (function selfBootstrap() {
+  const VERSION = globalThis.__WA_VERSION__;
   if (window.__WA__ && window.__WA__.version === VERSION) return;
   if (window.__WA__) {
     try { delete window.__WA__; } catch (_) {}
@@ -40,6 +45,7 @@ const VERSION = '0.7.0';
 (function () {
   if (window.__WA__) return;
 
+  const VERSION = globalThis.__WA_VERSION__;
   const require = window.require;
   const Store = {};
 
@@ -272,6 +278,7 @@ const VERSION = '0.7.0';
   //   (still usable for text send, but UI should warn)
   // - red:    critical module missing -> extension cannot send
   function health() {
+    const VERSION = globalThis.__WA_VERSION__;
     const reasons = [];
     const resolved = [];
     if (Store._sendMessageResolvedName) {

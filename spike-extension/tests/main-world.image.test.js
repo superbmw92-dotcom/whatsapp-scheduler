@@ -140,6 +140,38 @@ test('sendImage is exposed on window.__WA__ for DevTools probing', () => {
   assert.match(src, /window\.__WA__\s*=\s*\{[\s\S]*?sendImage/);
 });
 
+// VERSION-on-top-level invariant: VERSION must NOT be a top-level const,
+// otherwise a second injection of main-world.js (which happens on every
+// extension reload) throws "Identifier 'VERSION' has already been declared"
+// and bricks the entire MAIN world. The version is now stored on
+// globalThis.__WA_VERSION__ (set inside the idempotency IIFE) and read by
+// each consumer. See commit "hotfix(main-world): prevent VERSION double-decl
+// on reload" for context.
+test('VERSION is no longer a top-level const (root cause of double-decl crash)', () => {
+  const src = read();
+  // Every declaration of `const VERSION` must read from globalThis, never
+  // from a literal — that ensures the version stamp is set inside the
+  // idempotency IIFE and consumed idempotently by every reader.
+  const lines = src.split(/\r?\n/);
+  const directLiteralDecls = lines.filter((line) => {
+    if (/^\s*\/\//.test(line)) return false; // comment line
+    if (!/^\s*const\s+VERSION\s*=/.test(line)) return false;
+    // The acceptable form is `const VERSION = globalThis.__WA_VERSION__;`.
+    // Anything else (literal '0.7.0', expression, etc.) is the regression
+    // we're guarding against.
+    return !/const\s+VERSION\s*=\s*globalThis\.__WA_VERSION__/.test(line);
+  });
+  assert.equal(directLiteralDecls.length, 0,
+    `Every const VERSION must read from globalThis.__WA_VERSION__. ` +
+    `Found ${directLiteralDecls.length} bad declaration(s):\n` +
+    directLiteralDecls.join('\n'));
+});
+
+test('globalThis.__WA_VERSION__ holds the v0.7.0 stamp', () => {
+  const src = read();
+  assert.match(src, /globalThis\.__WA_VERSION__\s*=\s*['"]0\.7\.0['"]/);
+});
+
 test('uploadMedia is called with the blob as the single argument', () => {
   // uploadMedia(blob) — 1 arg. A future change to the call signature
   // (e.g. adding options) should be visible in code review. Pin the

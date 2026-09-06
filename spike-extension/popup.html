@@ -106,6 +106,18 @@
   <label>Message</label>
   <textarea id="text" placeholder="Type the message to schedule..."></textarea>
 
+  <label>Image <span style="opacity:.6">(optional — JPEG or PNG, max 8 MB)</span></label>
+  <input type="file" id="imageFile" accept="image/jpeg,image/png" hidden>
+  <div id="imagePreview" hidden style="display:flex;gap:6px;align-items:center;margin-top:4px;padding:6px;border:1px solid var(--border);border-radius:6px;">
+    <img id="imageThumb" style="width:48px;height:48px;object-fit:cover;border-radius:4px;background:var(--bg)">
+    <div style="flex:1;font-size:11px;min-width:0">
+      <div id="imageName" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div>
+      <div id="imageSize" style="color:var(--muted)"></div>
+    </div>
+    <button class="btn" id="imageRemove" style="padding:2px 8px;font-size:11px">Remove</button>
+  </div>
+  <button class="btn" id="imagePickBtn" style="margin-top:4px;font-size:11px">Attach image…</button>
+
   <label>Send at (your local time)</label>
   <input id="at" type="text" placeholder="MM/DD/YYYY hh:mm AM/PM" autocomplete="off">
 

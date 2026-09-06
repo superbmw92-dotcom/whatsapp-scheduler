@@ -24,6 +24,8 @@ let allJobsCache = [];   // last fetched jobs, for the filter dropdown
 // the user has touched, so a stray SW broadcast doesn't clobber an
 // intentional choice.
 let chatIdUserTouched = false;
+let attachedImage = null; // { blob: Blob, mime: string, name: string, sizeBytes: number } | null
+let attachedImageObjectUrl = null;
 
 function setStatus(text, kind) {
   statusEl.textContent = text || '';
@@ -32,6 +34,62 @@ function setStatus(text, kind) {
     clearTimeout(setStatus._t);
     setStatus._t = setTimeout(() => setStatus(''), 4000);
   }
+}
+
+function formatBytes(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+}
+
+async function handleImagePick(event) {
+  const file = event.target.files && event.target.files[0];
+  if (!file) return;
+
+  // Revoke previous object URL before reading new file
+  if (attachedImageObjectUrl) {
+    URL.revokeObjectURL(attachedImageObjectUrl);
+    attachedImageObjectUrl = null;
+  }
+
+  // Magic-byte validation: read first 8 bytes
+  const header = await file.slice(0, 8).arrayBuffer();
+  const bytes = new Uint8Array(header);
+  const isJpeg = bytes[0] === 0xFF && bytes[1] === 0xD8 && bytes[2] === 0xFF;
+  const isPng = bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4E && bytes[3] === 0x47
+    && bytes[4] === 0x0D && bytes[5] === 0x0A && bytes[6] === 0x1A && bytes[7] === 0x0A;
+  if (!isJpeg && !isPng) {
+    setStatus('Image must be JPEG or PNG (file content does not match)', 'error');
+    event.target.value = '';
+    return;
+  }
+
+  if (file.size > 8 * 1024 * 1024) {
+    setStatus('Image too large (max 8 MB)', 'error');
+    event.target.value = '';
+    return;
+  }
+
+  const mime = file.type || (isJpeg ? 'image/jpeg' : 'image/png');
+  attachedImage = { blob: file, mime, name: file.name, sizeBytes: file.size };
+
+  const objectUrl = URL.createObjectURL(file);
+  attachedImageObjectUrl = objectUrl;
+  $('imagePreview').hidden = false;
+  $('imageThumb').src = objectUrl;
+  $('imageName').textContent = file.name;
+  $('imageSize').textContent = formatBytes(file.size);
+}
+
+function clearAttachedImage() {
+  if (attachedImageObjectUrl) {
+    URL.revokeObjectURL(attachedImageObjectUrl);
+    attachedImageObjectUrl = null;
+  }
+  attachedImage = null;
+  $('imagePreview').hidden = true;
+  $('imageThumb').src = '';
+  $('imageFile').value = '';
 }
 
 // Job filter (Slice 11): dropdown of chats that have jobs. Empty = all.
@@ -113,6 +171,7 @@ function renderJobs(jobs) {
   visible.forEach((j) => {
     const li = document.createElement('li');
     const when = new Date(j.at).toLocaleString();
+    const mediaNote = j.media && j.media.name ? ` · ${escapeHtml(j.media.name)}` : '';
     const meta = [
       `<span class="badge ${j.status}">${j.status}</span>`,
       ` ${when}`,
@@ -126,7 +185,7 @@ function renderJobs(jobs) {
         ${j.status === 'pending' ? `<button data-act="cancel" data-id="${j.id}">Cancel</button>` : ''}
         <button data-act="delete" data-id="${j.id}" class="danger">Delete</button>
       </div>
-      <div class="text">${escapeHtml(j.text || '')}${note ? ' — ' + escapeHtml(j.note) : ''}</div>
+      <div class="text">${escapeHtml(j.text || '')}${mediaNote}${note ? ' — ' + escapeHtml(j.note) : ''}</div>
     `;
     ul.appendChild(li);
   });
@@ -169,6 +228,22 @@ function startEdit(job) {
   $('sendNowBtn').hidden = true;
   setStatus('Editing job — change message/time, then Update.', 'ok');
   $('text').focus();
+
+  // Rehydrate image preview from IDB if job has media
+  if (job.media && job.media.id) {
+    try {
+      const r = await chrome.runtime.sendMessage({ type: 'mediaGet', id: job.media.id });
+      if (r && r.ok && r.rec && r.rec.blob) {
+        const objectUrl = URL.createObjectURL(r.rec.blob);
+        attachedImageObjectUrl = objectUrl;
+        attachedImage = { blob: r.rec.blob, mime: r.rec.mime, name: r.rec.name, sizeBytes: r.rec.sizeBytes };
+        $('imagePreview').hidden = false;
+        $('imageThumb').src = objectUrl;
+        $('imageName').textContent = r.rec.name;
+        $('imageSize').textContent = formatBytes(r.rec.sizeBytes);
+      }
+    } catch (_) {}
+  }
 }
 
 function cancelEdit() {
@@ -181,6 +256,7 @@ function cancelEdit() {
   // broadcast should fill it (subject to the regular rules).
   chatIdUserTouched = false;
   $('text').value = '';
+  clearAttachedImage();
   const dt = new Date(Date.now() + 5 * 60 * 1000);
   dt.setSeconds(0, 0);
   $('at').value = window.WADate.formatInputValue(dt);
@@ -280,7 +356,7 @@ async function schedule() {
   const text = $('text').value;
   const atVal = window.WADate.parseInputValue($('at').value);
   const at = atVal ? atVal.getTime() : 0;
-  if (!chatId || !text || !at) {
+  if (!chatId || !at || (!text && !attachedImage)) {
     setStatus('Fill all fields.', 'error'); return;
   }
   if (at <= Date.now()) {
@@ -289,21 +365,68 @@ async function schedule() {
   try {
     // Update mode (edit flow) vs new-job mode.
     if ($('scheduleBtn').dataset.mode === 'edit' && editingJob) {
-      const r = await chrome.runtime.sendMessage({ type: 'updateJob', id: editingJob.id, text, at });
+      // On submit during edit: if the image was removed (attachedImage is null
+      // and job previously had media), pass media: null to signal drop.
+      // undefined means "don't touch media" (text/at-only edit).
+      const media = attachedImage ? {
+        id: 'm' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+        mime: attachedImage.mime,
+        name: attachedImage.name,
+        sizeBytes: attachedImage.sizeBytes,
+      } : (jobHasMedia(editingJob) ? null : undefined);
+      // If user picked a new image, stage it in IDB before updateJob.
+      if (attachedImage && media && media.id) {
+        await chrome.runtime.sendMessage({
+          type: 'mediaPut',
+          mediaId: media.id,
+          blob: attachedImage.blob,
+          mime: attachedImage.mime,
+          name: attachedImage.name,
+          sizeBytes: attachedImage.sizeBytes,
+        });
+      }
+
+      const r = await chrome.runtime.sendMessage({
+        type: 'updateJob',
+        id: editingJob.id,
+        text,
+        at,
+        media,
+      });
       if (!r || !r.ok) { setStatus(r?.error || 'update failed', 'error'); return; }
       setStatus('Updated.', 'ok');
       cancelEdit();
       await refreshJobs();
       return;
     }
+    // New-job path
+    let media = undefined;
+    if (attachedImage) {
+      const mediaId = 'm' + Date.now() + '-' + Math.random().toString(36).slice(2, 6);
+      await chrome.runtime.sendMessage({
+        type: 'mediaPut',
+        mediaId,
+        blob: attachedImage.blob,
+        mime: attachedImage.mime,
+        name: attachedImage.name,
+        sizeBytes: attachedImage.sizeBytes,
+      });
+      media = { id: mediaId, mime: attachedImage.mime, name: attachedImage.name, sizeBytes: attachedImage.sizeBytes };
+    }
     const r = await chrome.runtime.sendMessage({
-      type: 'addJob', chatId, text, at,
+      type: 'addJob', chatId, text: text || '', at, media,
     });
     if (!r || !r.ok) { setStatus(r?.error || 'add failed', 'error'); return; }
     setStatus('Scheduled.', 'ok');
     $('text').value = '';
+    clearAttachedImage();
     await refreshJobs();
   } catch (e) { setStatus('addJob error: ' + e.message, 'error'); }
+}
+
+// Returns true if the job had media before this edit session started.
+function jobHasMedia(job) {
+  return !!(job.media && job.media.id);
 }
 
 async function sendNow() {
@@ -330,6 +453,10 @@ $('sendNowBtn').addEventListener('click', sendNow);
 $('currentBtn').addEventListener('click', fillFromCurrent);
 $('pickBtn').addEventListener('click', togglePicker);
 $('jobFilter').addEventListener('change', () => renderJobs(allJobsCache));
+// Image attach handlers
+$('imagePickBtn').addEventListener('click', () => $('imageFile').click());
+$('imageFile').addEventListener('change', handleImagePick);
+$('imageRemove').addEventListener('click', clearAttachedImage);
 // Once the user types into the Chat ID field, auto-fill backs off
 // permanently (until they cancel edit or submit a job). The decision
 // is centralised in lib/popup-autofill.js, which checks this flag.

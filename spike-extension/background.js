@@ -9,9 +9,10 @@
 'use strict';
 
 import { effectiveSendAt } from './lib/schedule.js';
+import { putMedia, getMedia, deleteMedia } from './lib/media-store.js';
 
 try {
-  const BUILD_VERSION = '0.6.0';
+  const BUILD_VERSION = '0.7.0';
   const TICK_NAME = 'tick';
   const PERIOD_MIN = 1; // production min for chrome.alarms
 
@@ -153,9 +154,15 @@ try {
       let resp = null;
       let sendError = null;
       try {
-        resp = await chrome.tabs.sendMessage(tab.id, {
-          type: 'send', chatId: job.chatId, text: job.text,
-        });
+        if (job.media) {
+          resp = await chrome.tabs.sendMessage(tab.id, {
+            type: 'send', chatId: job.chatId, text: job.text || '', mediaId: job.media.id, caption: job.text || '',
+          });
+        } else {
+          resp = await chrome.tabs.sendMessage(tab.id, {
+            type: 'send', chatId: job.chatId, text: job.text,
+          });
+        }
       } catch (e) { sendError = e?.message || String(e); }
 
       if (!resp && sendError) {
@@ -169,11 +176,24 @@ try {
             files: ['content-bridge.js'],
           });
           await new Promise((r) => setTimeout(r, 800));
-          resp = await chrome.tabs.sendMessage(tab.id, {
-            type: 'send', chatId: job.chatId, text: job.text,
-          });
+          if (job.media) {
+            resp = await chrome.tabs.sendMessage(tab.id, {
+              type: 'send', chatId: job.chatId, text: job.text || '', mediaId: job.media.id, caption: job.text || '',
+            });
+          } else {
+            resp = await chrome.tabs.sendMessage(tab.id, {
+              type: 'send', chatId: job.chatId, text: job.text,
+            });
+          }
         } catch (e2) {
-          finalize(job, 'failed', `inject+resend failed: ${e2?.message || e2}`);
+          // If the blob is gone from IDB, the MAIN-world sendImage will throw
+          // "media not found in IDB" — mark the job failed with a clear note.
+          const errMsg = e2?.message || String(e2);
+          if (job.media && errMsg.includes('media not found in IDB')) {
+            finalize(job, 'failed', 'image no longer available — pick again and reschedule');
+          } else {
+            finalize(job, 'failed', `inject+resend failed: ${errMsg}`);
+          }
           notify('WA Scheduler: send failed', `${job.chatId}: inject fallback failed.`);
           changed = true;
           continue;
@@ -184,7 +204,14 @@ try {
         finalize(job, 'sent', null, scheduledAt);
       } else {
         const reason = (resp && resp.error) || sendError || 'unknown error';
-        finalize(job, 'failed', reason);
+        // Same blob-loss friendliness as the inject+resend fallback path
+        // above: if the MAIN world reported the blob is gone, tell the user
+        // to re-attach instead of surfacing the raw error.
+        if (job.media && reason.includes('media not found in IDB')) {
+          finalize(job, 'failed', 'image no longer available — pick again and reschedule');
+        } else {
+          finalize(job, 'failed', reason);
+        }
         notify('WA Scheduler: send failed', `${job.chatId}: ${reason}`);
       }
       changed = true;
@@ -227,6 +254,23 @@ try {
     switch (msg.type) {
       case 'addJob': {
         getJobs().then((jobs) => {
+          // Accept optional media: { id, mime, name, sizeBytes }
+          let jobMedia = null;
+          if (msg.media) {
+            if (!msg.media.id || typeof msg.media.id !== 'string' || !msg.media.id) {
+              sendResponse({ ok: false, error: 'media.id must be a non-empty string' }); return;
+            }
+            const validMimes = new Set(['image/jpeg', 'image/png']);
+            if (!validMimes.has(msg.media.mime)) {
+              sendResponse({ ok: false, error: 'media.mime must be image/jpeg or image/png' }); return;
+            }
+            jobMedia = {
+              id: String(msg.media.id),
+              mime: String(msg.media.mime),
+              name: String(msg.media.name || ''),
+              sizeBytes: Number(msg.media.sizeBytes) || 0,
+            };
+          }
           const job = {
             id: 'j' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
             chatId: String(msg.chatId || '').trim(),
@@ -235,9 +279,9 @@ try {
             status: 'pending',
             createdAt: Date.now(),
           };
-          if (!job.chatId || !job.at || !job.text) {
-            sendResponse({ ok: false, error: 'chatId, at and text are required' });
-            return;
+          if (jobMedia) job.media = jobMedia;
+          if (!job.chatId || !job.at || (!job.text && !job.media)) {
+            sendResponse({ ok: false, error: 'chatId, at, and (text or media) are required' }); return;
           }
           jobs.push(job);
           return saveJobs(jobs).then(() => sendResponse({ ok: true, job }));
@@ -253,10 +297,15 @@ try {
       }
       case 'deleteJob': {
         getJobs().then((jobs) => {
+          const removedJob = jobs.find((j) => j.id === msg.id);
           const next = jobs.filter((j) => j.id !== msg.id);
           if (next.length === jobs.length) {
             sendResponse({ ok: false, error: 'job not found' });
             return;
+          }
+          // Best-effort IDB cleanup if job had media
+          if (removedJob && removedJob.media && removedJob.media.id) {
+            deleteMedia(removedJob.media.id).catch(() => {});
           }
           return saveJobs(next).then(() => sendResponse({ ok: true }));
         });
@@ -272,13 +321,17 @@ try {
           }
           j.status = 'cancelled';
           j.note = 'cancelled by user';
+          // Best-effort IDB cleanup if job had media
+          if (j.media && j.media.id) {
+            deleteMedia(j.media.id).catch(() => {});
+          }
           return saveJobs(jobs).then(() => sendResponse({ ok: true }));
         });
         return true;
       }
       case 'updateJob': {
-        // Edit a pending job's text and/or scheduled time. chatId is
-        // intentionally immutable (change it by delete + re-create).
+        // Edit a pending job's text and/or scheduled time and/or media.
+        // chatId is intentionally immutable (change it by delete + re-create).
         getJobs().then((jobs) => {
           const j = jobs.find((x) => x.id === msg.id);
           if (!j) { sendResponse({ ok: false, error: 'job not found' }); return; }
@@ -293,6 +346,20 @@ try {
             j.at = at;
             // Reschedule the jitter offset for the new time.
             delete j.effAt;
+          }
+          // msg.media === null  -> drop the image
+          // msg.media is object -> replace with new media
+          // msg.media is undefined -> no change
+          if (msg.media === null) {
+            if (j.media && j.media.id) {
+              deleteMedia(j.media.id).catch(() => {});
+            }
+            j.media = null;
+          } else if (msg.media !== undefined) {
+            if (j.media && j.media.id && j.media.id !== msg.media.id) {
+              deleteMedia(j.media.id).catch(() => {});
+            }
+            j.media = msg.media;
           }
           return saveJobs(jobs).then(() => sendResponse({ ok: true, job: j }));
         });
@@ -397,6 +464,24 @@ try {
           .then(() => sendResponse({ ok: true }))
           .catch((e) => sendResponse({ ok: false, error: String(e.message || e) }));
         return true;
+      }
+      case 'mediaPut': {
+        putMedia(msg.mediaId, { blob: msg.blob, mime: msg.mime, name: msg.name, sizeBytes: msg.sizeBytes })
+          .then(() => sendResponse({ ok: true }))
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return false;
+      }
+      case 'mediaGet': {
+        getMedia(msg.id)
+          .then((rec) => sendResponse({ ok: true, rec }))
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return false;
+      }
+      case 'mediaDelete': {
+        deleteMedia(msg.id)
+          .then(() => sendResponse({ ok: true }))
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return false;
       }
     }
     return false;

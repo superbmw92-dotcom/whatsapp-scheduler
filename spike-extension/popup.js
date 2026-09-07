@@ -432,17 +432,45 @@ function jobHasMedia(job) {
 async function sendNow() {
   const chatId = $('chatId').value.trim();
   const text = $('text').value;
-  if (!chatId || !text) { setStatus('Need chatId + text.', 'error'); return; }
+  if (!chatId || (!text && !attachedImage)) {
+    setStatus('Need chatId + (text or image).', 'error');
+    return;
+  }
   try {
+    let media = undefined;
+    if (attachedImage) {
+      media = {
+        id: 'm' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
+        mime: attachedImage.mime,
+        name: attachedImage.name,
+        sizeBytes: attachedImage.sizeBytes,
+      };
+      const put = await chrome.runtime.sendMessage({
+        type: 'mediaPut',
+        mediaId: media.id,
+        blob: attachedImage.blob,
+        mime: attachedImage.mime,
+        name: attachedImage.name,
+        sizeBytes: attachedImage.sizeBytes,
+      });
+      if (!put || !put.ok) {
+        setStatus(put?.error || 'failed to stage image', 'error');
+        return;
+      }
+    }
     const r = await chrome.runtime.sendMessage({
       type: 'addJob',
       chatId,
-      text,
+      text: text || '',
       at: Date.now() - 1000,
+      media,
     });
     if (!r || !r.ok) { setStatus(r?.error || 'enqueue failed', 'error'); return; }
     await chrome.runtime.sendMessage({ type: 'processNow' });
     setStatus('Sent.', 'ok');
+    attachedImage = null;
+    if (attachedImageObjectUrl) { URL.revokeObjectURL(attachedImageObjectUrl); attachedImageObjectUrl = null; }
+    clearAttachedImage();
     await refreshJobs();
   } catch (e) { setStatus('send error: ' + e.message, 'error'); }
 }

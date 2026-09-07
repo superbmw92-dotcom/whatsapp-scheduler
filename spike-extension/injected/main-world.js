@@ -355,6 +355,15 @@ Store.EphemeralFields =
     // the actual kind from the mediaData fields we set in step 7. We lift
     // message.type for non-image kinds (ptt/audio/video/document) so the
     // recipient's renderer picks the right path.
+    //
+    // Spread-order trap: ...mediaData includes `type: 'image'` from
+    // MediaObject, which would clobber the `type: 'chat'` we set above.
+    // Fix: build the base object first (without type), then spread
+    // mediaData, then re-assert type:'chat' as the LAST assignment
+    // so image-kind rendering falls back to WA's chat-with-media
+    // pathway (the same one WA Web uses for user-attached images).
+    // The defensive lift at the bottom still applies for non-image
+    // media (ptt/audio/video/document).
     const message = {
       id: msgKey,
       ack: 0,
@@ -365,9 +374,13 @@ Store.EphemeralFields =
       self: 'out',
       t: parseInt(Date.now() / 1000),
       isNewMsg: true,
-      type: 'chat',
       mimetype: mime || mediaData.mimetype || 'image/jpeg',
       ...mediaData,
+      // Re-assert type AFTER mediaData spread so it wins the merge.
+      // (mediaObject.type === 'image' in the common case, which is why
+      // wwebjs also uses 'chat' — WA's renderer treats chat+media as
+      // image when the spread fields are present.)
+      type: 'chat',
       ...(caption ? { caption } : {}),
       ...(Store.EphemeralFields?.getEphemeralFields?.(chat) || {}),
     };

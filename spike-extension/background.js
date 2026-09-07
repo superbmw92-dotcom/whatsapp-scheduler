@@ -466,22 +466,40 @@ try {
         return true;
       }
       case 'mediaPut': {
+        // MV3 gotcha: chrome.runtime.sendMessage's response channel
+        // closes the moment any code path returns. putMedia is async
+        // (IDB), so we MUST return true to keep the channel open
+        // until sendResponse runs inside .then/.catch below.
+        // DEBUG-ONLY: trace what arrives.
+        try { console.log('[WA Scheduler SW] mediaPut received:', {
+          mediaId: msg.mediaId, mime: msg.mime, name: msg.name,
+          sizeBytes: msg.sizeBytes,
+          blobType: msg.blob?.type, blobSize: msg.blob?.size,
+          msgKeys: Object.keys(msg),
+        }); } catch (_) {}
         putMedia(msg.mediaId, { blob: msg.blob, mime: msg.mime, name: msg.name, sizeBytes: msg.sizeBytes })
-          .then(() => sendResponse({ ok: true }))
-          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
-        return false;
+          .then(() => {
+            try { console.log('[WA Scheduler SW] mediaPut OK:', msg.mediaId); } catch (_) {}
+            sendResponse({ ok: true });
+          })
+          .catch((e) => {
+            try { console.error('[WA Scheduler SW] mediaPut FAILED:', msg.mediaId, e?.message || e); } catch (_) {}
+            sendResponse({ ok: false, error: String(e?.message || e) });
+          });
+        return true;
       }
       case 'mediaGet': {
+        // Same MV3 gotcha — async case, return true to keep channel open.
         getMedia(msg.id)
           .then((rec) => sendResponse({ ok: true, rec }))
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
-        return false;
+        return true;
       }
       case 'mediaDelete': {
         deleteMedia(msg.id)
           .then(() => sendResponse({ ok: true }))
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
-        return false;
+        return true;
       }
     }
     return false;

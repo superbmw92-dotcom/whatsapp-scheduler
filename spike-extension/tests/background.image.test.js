@@ -14,6 +14,12 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, resolve } from 'node:path';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const BG = resolve(__dirname, '../background.js');
 
 // ---- chrome mock (must exist BEFORE importing background.js) ----
 const alarmListeners = [];
@@ -258,4 +264,48 @@ test('processDueJobs marks job failed when MAIN reports "media not found in IDB"
   } finally {
     globalThis.__respondWith = null;
   }
+});
+
+// Regression: MV3 SW message channel closes when the dispatcher case
+// returns false synchronously. The text-only cases (addJob, listJobs,
+// etc.) all return true to keep the channel open while their .then()
+// chains resolve the async work. The mediaPut / mediaGet / mediaDelete
+// cases were originally written with `return false`, which closed the
+// channel before the async IDB calls resolved — popup.js's
+// `await chrome.runtime.sendMessage({type:'mediaPut', ...})` would
+// resolve with undefined, surfacing as 'failed to stage image' red
+// text even when the IDB put actually succeeded.
+//
+// The dispatch helper above calls _swHandler directly with a sync
+// sendResponse callback. That bypasses the MV3 chrome.runtime.sendMessage
+// channel-closing semantics entirely. So we can't test 'does the
+// response actually arrive' from Node — the helper always delivers.
+// What we CAN test is the literal contract: every async case must
+// `return true` so the SW doesn't close the channel before sendResponse
+// runs. The test below grep-verifies that contract on the source.
+// (See "Reload doesn't fire onInstalled" and "MV3 sendResponse channel
+// closes" pitfalls in the chrome-extension-whatsapp-web-internals skill.)
+
+test('mediaPut case returns true to keep MV3 SW channel open', () => {
+  const src = readFileSync(BG, 'utf8');
+  // Find the mediaPut case body and assert it ends with `return true;`
+  // before the closing brace of the case.
+  const m = src.match(/case\s*['"]mediaPut['"]\s*:\s*\{[\s\S]*?\n\s{6}\}/);
+  assert.ok(m, 'mediaPut case body not found');
+  assert.match(m[0], /return\s+true\s*;\s*\n\s{6}\}/,
+    'mediaPut case must `return true;` to keep MV3 SW message channel open');
+});
+
+test('mediaGet case returns true to keep MV3 SW channel open', () => {
+  const src = readFileSync(BG, 'utf8');
+  const m = src.match(/case\s*['"]mediaGet['"]\s*:\s*\{[\s\S]*?\n\s{6}\}/);
+  assert.ok(m, 'mediaGet case body not found');
+  assert.match(m[0], /return\s+true\s*;\s*\n\s{6}\}/);
+});
+
+test('mediaDelete case returns true to keep MV3 SW channel open', () => {
+  const src = readFileSync(BG, 'utf8');
+  const m = src.match(/case\s*['"]mediaDelete['"]\s*:\s*\{[\s\S]*?\n\s{6}\}/);
+  assert.ok(m, 'mediaDelete case body not found');
+  assert.match(m[0], /return\s+true\s*;\s*\n\s{6}\}/);
 });

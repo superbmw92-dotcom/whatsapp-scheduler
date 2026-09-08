@@ -165,10 +165,11 @@ test('Step 7/7: clientUrl/directPath/etc. read from mediaEntry.* (not from uploa
   }
 });
 
-test('Message: spread ...mediaData into the outbound message', () => {
+test('Message: spread mediaData.toJSON() into the outbound message', () => {
   const src = read();
   const body = sendImageSection(src);
-  assert.match(body, /\.\.\.mediaData/);
+  assert.match(body, /\.toJSON\(\)/,
+    'sendImage must spread mediaData.toJSON() — WA Web mediaData fields are non-enumerable');
 });
 
 test('Message: body is caption (or empty string)', () => {
@@ -292,9 +293,9 @@ test('VERSION is no longer a top-level const (root cause of double-decl crash)',
     directLiteralDecls.join('\n'));
 });
 
-test('globalThis.__WA_VERSION__ holds the v0.7.3 stamp', () => {
+test('globalThis.__WA_VERSION__ holds the v0.7.4 stamp', () => {
   const src = read();
-  assert.match(src, /globalThis\.__WA_VERSION__\s*=\s*['"]0\.7\.3['"]/);
+  assert.match(src, /globalThis\.__WA_VERSION__\s*=\s*['"]0\.7\.4['"]/);
 });
 
 // ----- Source comment credits wwebjs (provenance) -----

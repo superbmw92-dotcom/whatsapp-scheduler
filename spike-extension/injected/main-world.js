@@ -25,7 +25,7 @@
 (function () {
   if (globalThis.__WA_LOAD_MAIN__) return;
   globalThis.__WA_LOAD_MAIN__ = true;
-  globalThis.__WA_VERSION__ = '0.7.3';
+  globalThis.__WA_VERSION__ = '0.7.4';
 })();
 
 // MARK: self-bootstrap
@@ -381,6 +381,13 @@ Store.EphemeralFields =
     // pathway (the same one WA Web uses for user-attached images).
     // The defensive lift at the bottom still applies for non-image
     // media (ptt/audio/video/document).
+    // wwebjs uses ...mediaOptions.toJSON() — mediaData is a WA Web internal
+    // class with the 13 image fields living as own non-enumerable properties,
+    // so plain spread loses them. Calling .toJSON() returns a plain object
+    // with every field WA's renderer needs to load the image tag.
+    const mediaJSON = (mediaData && typeof mediaData.toJSON === 'function')
+      ? mediaData.toJSON()
+      : { ...mediaData };
     const message = {
       id: msgKey,
       ack: 0,
@@ -392,7 +399,7 @@ Store.EphemeralFields =
       t: parseInt(Date.now() / 1000),
       isNewMsg: true,
       mimetype: mime || mediaData.mimetype || 'image/jpeg',
-      ...mediaData,
+      ...mediaJSON,
       // Re-assert type AFTER mediaData spread so it wins the merge.
       // (mediaObject.type === 'image' in the common case, which is why
       // wwebjs also uses 'chat' — WA's renderer treats chat+media as

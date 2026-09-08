@@ -25,7 +25,7 @@
 (function () {
   if (globalThis.__WA_LOAD_MAIN__) return;
   globalThis.__WA_LOAD_MAIN__ = true;
-  globalThis.__WA_VERSION__ = '0.7.0';
+  globalThis.__WA_VERSION__ = '0.7.1';
 })();
 
 // MARK: self-bootstrap

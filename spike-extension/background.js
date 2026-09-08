@@ -51,12 +51,34 @@ try {
       } catch (e) {
         console.warn('[WA Scheduler] isolated re-inject failed for tab', tab.id, e?.message);
       }
-      // MAIN world: separate call (only one world per executeScript).
+      // MAIN world: cache-busting pattern. `executeScript({files})` is
+      // silently no-op'd when the file URL is unchanged, so a "reload"
+      // on an already-open tab would never refresh main-world.js. The
+      // working pattern (see chrome-extension-whatsapp-web-internals
+      // skill 'cache-busting MAIN-world re-execution'):
+      //   1. fetch the source from the extension URL
+      //   2. inject a function that evals that source in MAIN
+      // WA Web's CSP allows 'unsafe-eval' (it's a React app), and the
+      // executeScript func body runs in the isolated world but its
+      // eval target is MAIN — this is the Chrome-supported pattern.
+      // We also delete window.__WA__ and __WA_LOAD_MAIN__ in MAIN first
+      // so the new IIFE actually installs (those are the idempotency
+      // guards; if the page is still on the old version, the guards
+      // bailed out and a fresh install never happened).
       try {
+        const src = await fetch(chrome.runtime.getURL('injected/main-world.js')).then((r) => r.text());
+        const cleanup = `try { delete window.__WA__; } catch (_) {}
+                          try { delete window.__WA_LOAD_MAIN__; } catch (_) {}`;
         await chrome.scripting.executeScript({
           target: { tabId: tab.id, allFrames: true },
           world: 'MAIN',
-          files: ['lib/media-store.classic.js', 'injected/main-world.js'],
+          func: (code, cleanupCode) => {
+            // eslint-disable-next-line no-eval
+            (0, eval)(cleanupCode);
+            // eslint-disable-next-line no-eval
+            (0, eval)(code);
+          },
+          args: [src, cleanup],
         });
       } catch (e) {
         console.warn('[WA Scheduler] main re-inject failed for tab', tab.id, e?.message);

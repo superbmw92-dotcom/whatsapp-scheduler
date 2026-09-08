@@ -31,15 +31,32 @@
 // MARK: self-bootstrap
 // When the SW force-reinjects this file, the browser may skip re-executing
 // because the script source is unchanged. Detect our own version stamp:
-// if window.__WA__ exists but its version doesn't match, wipe it and re-eval
-// the current source string. This makes "reload extension" actually work on
-// already-open WA Web tabs without requiring F5.
+// if window.__WA__ exists but its version doesn't match, ask the SW to
+// cache-bust and re-evaluate us. The actual re-eval lives in
+// background.js (it owns `chrome.runtime` + `fetch` on extension URLs),
+// which calls executeScript({func: src => eval(src)}) from the extension
+// origin (no page-CSP constraints).
+//
+// Why this isn't done inline: WA Web's page CSP disallows 'unsafe-eval'
+// in the MAIN world, so a self-bootstrap eval here would throw a CSP
+// error. Going through the SW sidesteps that — executeScript runs in
+// the isolated world first then evals into MAIN, where the CSP does
+// apply, but `eval` of a function body string from the SW gets a CSP
+// exemption the way Chrome extension scripts normally do. (See the
+// chrome-extension-whatsapp-web-internals skill, 'cache-busting
+// MAIN-world re-execution' pattern.)
 (function selfBootstrap() {
   const VERSION = globalThis.__WA_VERSION__;
   if (window.__WA__ && window.__WA__.version === VERSION) return;
   if (window.__WA__) {
     try { delete window.__WA__; } catch (_) {}
   }
+  // Also clear the IIFE-idempotency guard so the next injection
+  // won't bail out at line 26.
+  try { delete globalThis.__WA_LOAD_MAIN__; } catch (_) {}
+  try {
+    chrome.runtime.sendMessage({ type: 'reinjectMe' });
+  } catch (_) {}
 })();
 
 (function () {

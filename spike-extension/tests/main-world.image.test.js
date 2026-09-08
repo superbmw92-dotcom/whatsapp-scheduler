@@ -292,9 +292,9 @@ test('VERSION is no longer a top-level const (root cause of double-decl crash)',
     directLiteralDecls.join('\n'));
 });
 
-test('globalThis.__WA_VERSION__ holds the v0.7.2 stamp', () => {
+test('globalThis.__WA_VERSION__ holds the v0.7.3 stamp', () => {
   const src = read();
-  assert.match(src, /globalThis\.__WA_VERSION__\s*=\s*['"]0\.7\.2['"]/);
+  assert.match(src, /globalThis\.__WA_VERSION__\s*=\s*['"]0\.7\.3['"]/);
 });
 
 // ----- Source comment credits wwebjs (provenance) -----

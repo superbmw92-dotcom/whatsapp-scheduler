@@ -25,7 +25,7 @@
 (function () {
   if (globalThis.__WA_LOAD_MAIN__) return;
   globalThis.__WA_LOAD_MAIN__ = true;
-  globalThis.__WA_VERSION__ = '0.7.2';
+  globalThis.__WA_VERSION__ = '0.7.3';
 })();
 
 // MARK: self-bootstrap
@@ -887,6 +887,13 @@ Store.EphemeralFields =
       }
     } catch (e) {
       error = String(e?.message || e);
+      // Phase-1 debug: surface the real error to the WA Web console so
+      // we can diagnose without reading the SW DevTools. Once V17 is
+      // stable, drop this log and rely on the toast in popup.
+      try {
+        console.error('[WA Scheduler] main-world dispatch failed for', data?.type,
+          '—', e?.message || String(e), '\n', e?.stack || '(no stack)');
+      } catch (_) {}
     }
     window.postMessage({ dir: 'out', src: 'main', id: data.id, result, error }, '*');
   });

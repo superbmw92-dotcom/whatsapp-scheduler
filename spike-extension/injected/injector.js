@@ -30,6 +30,21 @@
 // Inject a classic script from the extension origin into the page's MAIN
 // world. Resolves on script load, rejects on load error. Borrowed shape from
 // the WA Scheduler v2.1.17 reference CRX (injector.js:5-19).
+//
+// SENTINEL: we need to verify that wpp.js's bundle IIFE actually ran past
+// its first executable statement, not just that <script src=...> network-
+// loaded. We do this by writing a property on `document` (an isolated-world
+// / MAIN-world shared object) BEFORE injecting; if the bundle IIFE has
+// executed anything that touches `document` (and the wppconnect/wa-js
+// v4.6.0 bundle does so in its first synchronously-executed module), the
+// property remains; if the IIFE aborts before that, our own property is
+// still there too — so this isn't a useful test of "did the bundle run".
+//
+// The more reliable signal is: did `window.WPP` become defined after load?
+// injectScript() can't see that directly (isolated vs MAIN world), but the
+// caller's post-load check of `typeof window.WPP` (via a probe injected
+// after wpp.js) covers that. So injectScript() here just resolves on
+// <script onload> with no extra trickery — keep it boring and reliable.
 function injectScript(file) {
   return new Promise((resolve, reject) => {
     try {
@@ -37,7 +52,7 @@ function injectScript(file) {
       s.src = chrome.runtime.getURL(file);
       s.async = false;
       s.onload = () => { try { s.remove(); } catch (_) {} resolve(); };
-      s.onerror = (err) => { try { s.remove(); } catch (_) {} reject(err); };
+      s.onerror = (err) => { try { s.remove(); } catch (_) {} reject(err || new Error('script load error')); };
       (document.head || document.documentElement).appendChild(s);
     } catch (e) {
       reject(e);

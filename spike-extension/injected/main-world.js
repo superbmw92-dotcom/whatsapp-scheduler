@@ -25,7 +25,7 @@
 (function () {
   if (globalThis.__WA_LOAD_MAIN__) return;
   globalThis.__WA_LOAD_MAIN__ = true;
-  globalThis.__WA_VERSION__ = '0.7.1';
+  globalThis.__WA_VERSION__ = '0.7.2';
 })();
 
 // MARK: self-bootstrap
@@ -849,6 +849,26 @@ Store.EphemeralFields =
           }
         } else {
           result = await sendMessage(data.chatId, data.text);
+        }
+      } else if (data.type === 'mediaPut') {
+        // SW forwards this from popup via chrome.runtime.sendMessage ->
+        // chrome.tabs.sendMessage -> here. The blob lives in WA Web IDB
+        // (origin https://web.whatsapp.com) — write it via
+        // globalThis.__WA_MEDIA_STORE__.putMedia (loaded by
+        // lib/media-store.classic.js in MAIN world).
+        const mediaApi = globalThis.__WA_MEDIA_STORE__;
+        if (!mediaApi) {
+          throw new Error('media-store not loaded (lib/media-store.classic.js missing?)');
+        }
+        result = await mediaApi.putMedia(data.mediaId, {
+          blob: data.blob, mime: data.mime, name: data.name, sizeBytes: data.sizeBytes,
+        });
+      } else if (data.type === 'mediaDelete') {
+        const mediaApi = globalThis.__WA_MEDIA_STORE__;
+        if (!mediaApi) {
+          result = null; // best-effort: nothing to delete
+        } else {
+          result = await mediaApi.deleteMedia(data.id);
         }
       } else if (data.type === 'getCurrentChat') {
         result = window.__WA__.getCurrentChat();

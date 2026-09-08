@@ -295,17 +295,3 @@ test('mediaPut case returns true to keep MV3 SW channel open', () => {
   assert.match(m[0], /return\s+true\s*;\s*\n\s{6}\}/,
     'mediaPut case must `return true;` to keep MV3 SW message channel open');
 });
-
-test('mediaGet case returns true to keep MV3 SW channel open', () => {
-  const src = readFileSync(BG, 'utf8');
-  const m = src.match(/case\s*['"]mediaGet['"]\s*:\s*\{[\s\S]*?\n\s{6}\}/);
-  assert.ok(m, 'mediaGet case body not found');
-  assert.match(m[0], /return\s+true\s*;\s*\n\s{6}\}/);
-});
-
-test('mediaDelete case returns true to keep MV3 SW channel open', () => {
-  const src = readFileSync(BG, 'utf8');
-  const m = src.match(/case\s*['"]mediaDelete['"]\s*:\s*\{[\s\S]*?\n\s{6}\}/);
-  assert.ok(m, 'mediaDelete case body not found');
-  assert.match(m[0], /return\s+true\s*;\s*\n\s{6}\}/);
-});

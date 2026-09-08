@@ -488,39 +488,56 @@ try {
         return true;
       }
       case 'mediaPut': {
-        // MV3 gotcha: chrome.runtime.sendMessage's response channel
-        // closes the moment any code path returns. putMedia is async
-        // (IDB), so we MUST return true to keep the channel open
-        // until sendResponse runs inside .then/.catch below.
-        // DEBUG-ONLY: trace what arrives.
-        try { console.log('[WA Scheduler SW] mediaPut received:', {
-          mediaId: msg.mediaId, mime: msg.mime, name: msg.name,
-          sizeBytes: msg.sizeBytes,
-          blobType: msg.blob?.type, blobSize: msg.blob?.size,
-          msgKeys: Object.keys(msg),
-        }); } catch (_) {}
-        putMedia(msg.mediaId, { blob: msg.blob, mime: msg.mime, name: msg.name, sizeBytes: msg.sizeBytes })
-          .then(() => {
-            try { console.log('[WA Scheduler SW] mediaPut OK:', msg.mediaId); } catch (_) {}
-            sendResponse({ ok: true });
+        // The blob lives in the WA Web tab's IDB (origin https://web.whatsapp.com).
+        // SW cannot read/write that IDB itself — IndexedDB is per-origin. The
+        // SW's own import of lib/media-store.js operates on the SW IDB
+        // (chrome-extension:// origin), which is a DIFFERENT database. So we
+        // must forward the blob to the WA Web tab via tabs.sendMessage +
+        // content-bridge + MAIN-world __WA_MEDIA_STORE__.putMedia.
+        //
+        // dispatchMessage is not async (sync function), so we cannot use
+        // await directly inside the case. Use a .then chain and call
+        // sendResponse inside the outer .then. sendResponse is also the
+        // trigger that keeps the MV3 SW message channel alive (return true
+        // at the bottom). See chrome-extension-whatsapp-web-internals skill
+        // 'Non-async dispatchMessage variant' for this pattern.
+        chrome.tabs.query({ url: 'https://web.whatsapp.com/*' })
+          .then((tabs) => {
+            const t = tabs.find((x) => x.id && x.discarded !== true) || tabs[0];
+            if (!t || !t.id) {
+              sendResponse({ ok: false, error: 'no WA Web tab' });
+              return;
+            }
+            chrome.tabs.sendMessage(t.id, {
+              type: 'mediaPut',
+              mediaId: msg.mediaId,
+              blob: msg.blob,
+              mime: msg.mime,
+              name: msg.name,
+              sizeBytes: msg.sizeBytes,
+            }, (resp) => {
+              if (chrome.runtime.lastError) {
+                sendResponse({ ok: false, error: String(chrome.runtime.lastError.message || chrome.runtime.lastError) });
+                return;
+              }
+              sendResponse(resp && resp.ok ? { ok: true } : { ok: false, error: (resp && resp.error) || 'no response from WA Web tab' });
+            });
           })
-          .catch((e) => {
-            try { console.error('[WA Scheduler SW] mediaPut FAILED:', msg.mediaId, e?.message || e); } catch (_) {}
-            sendResponse({ ok: false, error: String(e?.message || e) });
-          });
-        return true;
-      }
-      case 'mediaGet': {
-        // Same MV3 gotcha — async case, return true to keep channel open.
-        getMedia(msg.id)
-          .then((rec) => sendResponse({ ok: true, rec }))
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
         return true;
       }
       case 'mediaDelete': {
-        deleteMedia(msg.id)
-          .then(() => sendResponse({ ok: true }))
-          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        // Forward to the WA Web tab where the blob actually lives. Same
+        // sync-dispatcher constraint as mediaPut — use .then chain.
+        chrome.tabs.query({ url: 'https://web.whatsapp.com/*' })
+          .then((tabs) => {
+            const t = tabs.find((x) => x.id && x.discarded !== true) || tabs[0];
+            if (!t || !t.id) { sendResponse({ ok: true }); return; } // best-effort
+            chrome.tabs.sendMessage(t.id, { type: 'mediaDelete', id: msg.id }, () => {
+              sendResponse({ ok: true });
+            });
+          })
+          .catch(() => sendResponse({ ok: true })); // best-effort
         return true;
       }
     }

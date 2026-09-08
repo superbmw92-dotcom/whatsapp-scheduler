@@ -61,7 +61,7 @@ function callMain(payload) {
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (!msg || !msg.type) return false;
-  if (msg.type === 'status' || msg.type === 'send' || msg.type === 'getCurrentChat' || msg.type === 'getRecentChats' || msg.type === 'getCurrentChatAsync' || msg.type === 'health') {
+  if (msg.type === 'status' || msg.type === 'send' || msg.type === 'getCurrentChat' || msg.type === 'getRecentChats' || msg.type === 'getCurrentChatAsync' || msg.type === 'health' || msg.type === 'mediaPut' || msg.type === 'mediaDelete') {
     callMain({ type: msg.type, ...msg })
       .then((result) => sendResponse({ ok: true, result }))
       .catch((e) => sendResponse({ ok: false, error: String(e.message || e) }));

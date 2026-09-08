@@ -68,17 +68,21 @@ async function waitForWppReady(timeoutMs = 15000) {
 // Apply the link-preview mitigation from inside MAIN world. main.js already
 // does this on its own boot, but we re-apply here in case wppReady() raced
 // ahead of the mitigation (defensive).
+//
+// WA Web's CSP forbids inline <script> elements ("script-src 'self'
+// 'wasm-unsafe-eval' 'inline-specification-rules'"). So we can't appendChild
+// a <script> with textContent. Instead we append a <script src=...> that
+// points at a tiny inline-free helper file -- but we have no such file yet.
+// Workaround: dispatch a CustomEvent that main.js listens for (added in
+// Phase 4b) OR call into window.__WA__ if it's already up. For Phase 4a we
+// just log that the mitigation is best-effort and rely on main.js's eager
+// applyLinkPreviewMitigation() at boot time.
 async function applyLinkPreviewMitigation() {
-  try {
-    // We can't poke MAIN-world WPP directly from isolated world, so we use
-    // the same <script> injection pattern but with an inline body that runs
-    // in MAIN world and returns synchronously via a window.__WA_PATCH flag.
-    const s = document.createElement('script');
-    s.textContent = "try { if (window.WPP && window.WPP.config) window.WPP.config.linkPreviewApiServers = []; } catch (e) {}";
-    s.async = false;
-    (document.head || document.documentElement).appendChild(s);
-    s.remove();
-  } catch (_) {}
+  // Best-effort: main.js calls applyLinkPreviewMitigation() on its own
+  // boot (see injected/main.js), which is the canonical path. We don't
+  // re-apply here because WA Web's CSP blocks inline scripts and there
+  // is no external helper file we can load yet. Phase 4b may add a
+  // dedicated helper if we discover wppReady() races ahead of main.js.
 }
 
 // Top-level kickoff. Polls for #side, then injects WPP + main.
@@ -96,15 +100,27 @@ async function applyLinkPreviewMitigation() {
 
   try {
     // 2. Inject wpp.js (vendor bundle).
+    try { console.log('[WA Scheduler] injector: loading wpp.js'); } catch (_) {}
     await injectScript('injected/wpp.js');
+    try { console.log('[WA Scheduler] injector: wpp.js loaded; window.WPP type =',
+      typeof window.WPP); } catch (_) {}
     // 3. Inject main.js (our MAIN-world bridge).
+    try { console.log('[WA Scheduler] injector: loading main.js'); } catch (_) {}
     await injectScript('injected/main.js');
+    try { console.log('[WA Scheduler] injector: main.js loaded; window.__WA__ type =',
+      typeof window.__WA__, '; wppReady() =',
+      window.__WA__ && typeof window.__WA__.wppReady === 'function'
+        ? window.__WA__.wppReady() : 'no __WA__'); } catch (_) {}
     // 4. Defensive link-preview mitigation (main.js already does this too).
     await applyLinkPreviewMitigation();
     // 5. Wait for the bridge surface to come up.
     const ready = await waitForWppReady(15000);
-    try { console.log('[WA Scheduler] WPP bridge', ready ? 'ready' : 'TIMEOUT'); } catch (_) {}
+    try { console.log('[WA Scheduler] WPP bridge', ready ? 'ready' : 'TIMEOUT',
+      '— window.__WA__ =', typeof window.__WA__,
+      '— window.WPP =', typeof window.WPP,
+      '— WPP.chat =', window.WPP && typeof window.WPP.chat,
+      '— sendFileMessage =', window.WPP && window.WPP.chat && typeof window.WPP.chat.sendFileMessage); } catch (_) {}
   } catch (e) {
-    try { console.error('[WA Scheduler] injector.js: WPP bridge failed to load:', String(e && e.message || e)); } catch (_) {}
+    try { console.error('[WA Scheduler] injector.js: WPP bridge failed to load:', String(e && e.message || e), '\n', e && e.stack); } catch (_) {}
   }
 })();

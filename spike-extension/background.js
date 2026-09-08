@@ -9,10 +9,9 @@
 'use strict';
 
 import { effectiveSendAt } from './lib/schedule.js';
-import { putMedia, getMedia, deleteMedia } from './lib/media-store.js';
 
 try {
-  const BUILD_VERSION = '0.7.0';
+  const BUILD_VERSION = '0.6.0';
   const TICK_NAME = 'tick';
   const PERIOD_MIN = 1; // production min for chrome.alarms
 
@@ -51,34 +50,12 @@ try {
       } catch (e) {
         console.warn('[WA Scheduler] isolated re-inject failed for tab', tab.id, e?.message);
       }
-      // MAIN world: cache-busting pattern. `executeScript({files})` is
-      // silently no-op'd when the file URL is unchanged, so a "reload"
-      // on an already-open tab would never refresh main-world.js. The
-      // working pattern (see chrome-extension-whatsapp-web-internals
-      // skill 'cache-busting MAIN-world re-execution'):
-      //   1. fetch the source from the extension URL
-      //   2. inject a function that evals that source in MAIN
-      // WA Web's CSP allows 'unsafe-eval' (it's a React app), and the
-      // executeScript func body runs in the isolated world but its
-      // eval target is MAIN — this is the Chrome-supported pattern.
-      // We also delete window.__WA__ and __WA_LOAD_MAIN__ in MAIN first
-      // so the new IIFE actually installs (those are the idempotency
-      // guards; if the page is still on the old version, the guards
-      // bailed out and a fresh install never happened).
+      // MAIN world: separate call (only one world per executeScript).
       try {
-        const src = await fetch(chrome.runtime.getURL('injected/main-world.js')).then((r) => r.text());
-        const cleanup = `try { delete window.__WA__; } catch (_) {}
-                          try { delete window.__WA_LOAD_MAIN__; } catch (_) {}`;
         await chrome.scripting.executeScript({
           target: { tabId: tab.id, allFrames: true },
           world: 'MAIN',
-          func: (code, cleanupCode) => {
-            // eslint-disable-next-line no-eval
-            (0, eval)(cleanupCode);
-            // eslint-disable-next-line no-eval
-            (0, eval)(code);
-          },
-          args: [src, cleanup],
+          files: ['injected/main-world.js'],
         });
       } catch (e) {
         console.warn('[WA Scheduler] main re-inject failed for tab', tab.id, e?.message);
@@ -96,7 +73,7 @@ try {
         await chrome.scripting.executeScript({
           target: { tabId: tab.id, allFrames: true },
           world: 'MAIN',
-          files: ['lib/media-store.classic.js', 'injected/main-world.js'],
+          files: ['injected/main-world.js'],
         });
         await chrome.scripting.executeScript({
           target: { tabId: tab.id, allFrames: true },
@@ -176,46 +153,27 @@ try {
       let resp = null;
       let sendError = null;
       try {
-        if (job.media) {
-          resp = await chrome.tabs.sendMessage(tab.id, {
-            type: 'send', chatId: job.chatId, text: job.text || '', mediaId: job.media.id, caption: job.text || '',
-          });
-        } else {
-          resp = await chrome.tabs.sendMessage(tab.id, {
-            type: 'send', chatId: job.chatId, text: job.text,
-          });
-        }
+        resp = await chrome.tabs.sendMessage(tab.id, {
+          type: 'send', chatId: job.chatId, text: job.text,
+        });
       } catch (e) { sendError = e?.message || String(e); }
 
       if (!resp && sendError) {
         try {
           await chrome.scripting.executeScript({
             target: { tabId: tab.id, allFrames: true },
-            files: ['lib/media-store.classic.js', 'injected/main-world.js'], world: 'MAIN',
+            files: ['injected/main-world.js'], world: 'MAIN',
           });
           await chrome.scripting.executeScript({
             target: { tabId: tab.id, allFrames: true },
             files: ['content-bridge.js'],
           });
           await new Promise((r) => setTimeout(r, 800));
-          if (job.media) {
-            resp = await chrome.tabs.sendMessage(tab.id, {
-              type: 'send', chatId: job.chatId, text: job.text || '', mediaId: job.media.id, caption: job.text || '',
-            });
-          } else {
-            resp = await chrome.tabs.sendMessage(tab.id, {
-              type: 'send', chatId: job.chatId, text: job.text,
-            });
-          }
+          resp = await chrome.tabs.sendMessage(tab.id, {
+            type: 'send', chatId: job.chatId, text: job.text,
+          });
         } catch (e2) {
-          // If the blob is gone from IDB, the MAIN-world sendImage will throw
-          // "media not found in IDB" — mark the job failed with a clear note.
-          const errMsg = e2?.message || String(e2);
-          if (job.media && errMsg.includes('media not found in IDB')) {
-            finalize(job, 'failed', 'image no longer available — pick again and reschedule');
-          } else {
-            finalize(job, 'failed', `inject+resend failed: ${errMsg}`);
-          }
+          finalize(job, 'failed', `inject+resend failed: ${e2?.message || e2}`);
           notify('WA Scheduler: send failed', `${job.chatId}: inject fallback failed.`);
           changed = true;
           continue;
@@ -226,14 +184,7 @@ try {
         finalize(job, 'sent', null, scheduledAt);
       } else {
         const reason = (resp && resp.error) || sendError || 'unknown error';
-        // Same blob-loss friendliness as the inject+resend fallback path
-        // above: if the MAIN world reported the blob is gone, tell the user
-        // to re-attach instead of surfacing the raw error.
-        if (job.media && reason.includes('media not found in IDB')) {
-          finalize(job, 'failed', 'image no longer available — pick again and reschedule');
-        } else {
-          finalize(job, 'failed', reason);
-        }
+        finalize(job, 'failed', reason);
         notify('WA Scheduler: send failed', `${job.chatId}: ${reason}`);
       }
       changed = true;
@@ -276,23 +227,6 @@ try {
     switch (msg.type) {
       case 'addJob': {
         getJobs().then((jobs) => {
-          // Accept optional media: { id, mime, name, sizeBytes }
-          let jobMedia = null;
-          if (msg.media) {
-            if (!msg.media.id || typeof msg.media.id !== 'string' || !msg.media.id) {
-              sendResponse({ ok: false, error: 'media.id must be a non-empty string' }); return;
-            }
-            const validMimes = new Set(['image/jpeg', 'image/png']);
-            if (!validMimes.has(msg.media.mime)) {
-              sendResponse({ ok: false, error: 'media.mime must be image/jpeg or image/png' }); return;
-            }
-            jobMedia = {
-              id: String(msg.media.id),
-              mime: String(msg.media.mime),
-              name: String(msg.media.name || ''),
-              sizeBytes: Number(msg.media.sizeBytes) || 0,
-            };
-          }
           const job = {
             id: 'j' + Date.now() + '-' + Math.random().toString(36).slice(2, 6),
             chatId: String(msg.chatId || '').trim(),
@@ -301,9 +235,9 @@ try {
             status: 'pending',
             createdAt: Date.now(),
           };
-          if (jobMedia) job.media = jobMedia;
-          if (!job.chatId || !job.at || (!job.text && !job.media)) {
-            sendResponse({ ok: false, error: 'chatId, at, and (text or media) are required' }); return;
+          if (!job.chatId || !job.at || !job.text) {
+            sendResponse({ ok: false, error: 'chatId, at and text are required' });
+            return;
           }
           jobs.push(job);
           return saveJobs(jobs).then(() => sendResponse({ ok: true, job }));
@@ -319,15 +253,10 @@ try {
       }
       case 'deleteJob': {
         getJobs().then((jobs) => {
-          const removedJob = jobs.find((j) => j.id === msg.id);
           const next = jobs.filter((j) => j.id !== msg.id);
           if (next.length === jobs.length) {
             sendResponse({ ok: false, error: 'job not found' });
             return;
-          }
-          // Best-effort IDB cleanup if job had media
-          if (removedJob && removedJob.media && removedJob.media.id) {
-            deleteMedia(removedJob.media.id).catch(() => {});
           }
           return saveJobs(next).then(() => sendResponse({ ok: true }));
         });
@@ -343,17 +272,13 @@ try {
           }
           j.status = 'cancelled';
           j.note = 'cancelled by user';
-          // Best-effort IDB cleanup if job had media
-          if (j.media && j.media.id) {
-            deleteMedia(j.media.id).catch(() => {});
-          }
           return saveJobs(jobs).then(() => sendResponse({ ok: true }));
         });
         return true;
       }
       case 'updateJob': {
-        // Edit a pending job's text and/or scheduled time and/or media.
-        // chatId is intentionally immutable (change it by delete + re-create).
+        // Edit a pending job's text and/or scheduled time. chatId is
+        // intentionally immutable (change it by delete + re-create).
         getJobs().then((jobs) => {
           const j = jobs.find((x) => x.id === msg.id);
           if (!j) { sendResponse({ ok: false, error: 'job not found' }); return; }
@@ -368,20 +293,6 @@ try {
             j.at = at;
             // Reschedule the jitter offset for the new time.
             delete j.effAt;
-          }
-          // msg.media === null  -> drop the image
-          // msg.media is object -> replace with new media
-          // msg.media is undefined -> no change
-          if (msg.media === null) {
-            if (j.media && j.media.id) {
-              deleteMedia(j.media.id).catch(() => {});
-            }
-            j.media = null;
-          } else if (msg.media !== undefined) {
-            if (j.media && j.media.id && j.media.id !== msg.media.id) {
-              deleteMedia(j.media.id).catch(() => {});
-            }
-            j.media = msg.media;
           }
           return saveJobs(jobs).then(() => sendResponse({ ok: true, job: j }));
         });
@@ -485,59 +396,6 @@ try {
         reinjectIntoOpenTabs()
           .then(() => sendResponse({ ok: true }))
           .catch((e) => sendResponse({ ok: false, error: String(e.message || e) }));
-        return true;
-      }
-      case 'mediaPut': {
-        // The blob lives in the WA Web tab's IDB (origin https://web.whatsapp.com).
-        // SW cannot read/write that IDB itself — IndexedDB is per-origin. The
-        // SW's own import of lib/media-store.js operates on the SW IDB
-        // (chrome-extension:// origin), which is a DIFFERENT database. So we
-        // must forward the blob to the WA Web tab via tabs.sendMessage +
-        // content-bridge + MAIN-world __WA_MEDIA_STORE__.putMedia.
-        //
-        // dispatchMessage is not async (sync function), so we cannot use
-        // await directly inside the case. Use a .then chain and call
-        // sendResponse inside the outer .then. sendResponse is also the
-        // trigger that keeps the MV3 SW message channel alive (return true
-        // at the bottom). See chrome-extension-whatsapp-web-internals skill
-        // 'Non-async dispatchMessage variant' for this pattern.
-        chrome.tabs.query({ url: 'https://web.whatsapp.com/*' })
-          .then((tabs) => {
-            const t = tabs.find((x) => x.id && x.discarded !== true) || tabs[0];
-            if (!t || !t.id) {
-              sendResponse({ ok: false, error: 'no WA Web tab' });
-              return;
-            }
-            chrome.tabs.sendMessage(t.id, {
-              type: 'mediaPut',
-              mediaId: msg.mediaId,
-              blob: msg.blob,
-              mime: msg.mime,
-              name: msg.name,
-              sizeBytes: msg.sizeBytes,
-            }, (resp) => {
-              if (chrome.runtime.lastError) {
-                sendResponse({ ok: false, error: String(chrome.runtime.lastError.message || chrome.runtime.lastError) });
-                return;
-              }
-              sendResponse(resp && resp.ok ? { ok: true } : { ok: false, error: (resp && resp.error) || 'no response from WA Web tab' });
-            });
-          })
-          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
-        return true;
-      }
-      case 'mediaDelete': {
-        // Forward to the WA Web tab where the blob actually lives. Same
-        // sync-dispatcher constraint as mediaPut — use .then chain.
-        chrome.tabs.query({ url: 'https://web.whatsapp.com/*' })
-          .then((tabs) => {
-            const t = tabs.find((x) => x.id && x.discarded !== true) || tabs[0];
-            if (!t || !t.id) { sendResponse({ ok: true }); return; } // best-effort
-            chrome.tabs.sendMessage(t.id, { type: 'mediaDelete', id: msg.id }, () => {
-              sendResponse({ ok: true });
-            });
-          })
-          .catch(() => sendResponse({ ok: true })); // best-effort
         return true;
       }
     }

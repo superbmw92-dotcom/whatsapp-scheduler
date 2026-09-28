@@ -203,18 +203,24 @@ timezone-aware recipients, offline (server-side) sending.
 
 ## Sharing with friends
 
-If a friend wants to use this extension: clone the repo (or grab the
-ZIP you build per release) and follow **[docs/INSTALL.md](docs/INSTALL.md)**.
-The guide assumes zero developer background — it walks through Load
-unpacked step by step. The friend ends up with their own isolated
-extension instance; jobs are per-browser-profile via `chrome.storage.local`,
-so your data is not visible to them and theirs is not visible to you.
+Grab the release ZIP from the Releases page and follow
+**[docs/INSTALL.md](docs/INSTALL.md)**. The guide assumes zero developer
+background — it walks through Load unpacked step by step. The friend ends
+up with their own isolated extension instance; jobs are per-browser-profile
+via `chrome.storage.local`, so your data is not visible to them and theirs
+is not visible to you.
 
-To make a sharable release ZIP from a clean working tree:
+Latest release: **[v0.6.4](../../releases)** — download
+`whatsapp-scheduler-v0.6.4.zip`, unzip, then open `edge://extensions`,
+enable Developer mode, "Load unpacked", and pick the inner
+`spike-extension/` folder.
 
-```bash
-python scripts/build-friend-zip.py
-```
+> The ZIP is a **source** bundle, not a packaged extension — there is no
+> `.crx`/signed build. Cloning the repo works equally well if you'd rather
+> read the source first.
 
-(See `scripts/build-friend-zip.py` — it strips `.git/`, `.hermes/`,
-`_mps_tmp/`, `node_modules/`, and `IDEA.md` automatically.)
+Developers regenerating a ZIP locally can still run
+`python scripts/build-friend-zip.py` (it strips `.git/`, `.hermes/`,
+`_mps_tmp/`, `node_modules/`, and `IDEA.md`), but for a released version
+prefer the asset attached to that version's release — it is built from the
+tag, so its contents match the tagged commit exactly.

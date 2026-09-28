@@ -1,5 +1,22 @@
 ## Hard invariants
 
+### main is protected by convention, not by GitHub (critical)
+The repo is **private on a free plan**, so GitHub branch protection and
+rulesets are unavailable — both endpoints return 403/404 requiring Pro. This
+means `main` can be force-pushed or deleted, and nothing stops it.
+
+**Therefore: never `git push --force` (or `--force-with-lease`) to `main`,
+and never delete `main`.** If a force push to `main` ever looks necessary,
+stop and ask the user first — that is the only guard that exists.
+
+Release workflow is: work in a feature branch, open a PR, and only merge
+into `main` when the work is verified working. `main` is the known-good
+v0.6.4 text-only baseline; the send-image work lives on
+`new-feature-schedule-send-image` (draft PR #1).
+
+If the repo is ever made public, or the account upgraded to Pro, turn on real
+branch protection and this section can be replaced by it.
+
 ### VERSION RULE (critical)
 On **any** change to the extension, bump `VERSION` in **BOTH** files in lockstep:
 - `spike-extension/injected/main-world.js` (`const VERSION = '...'`)

@@ -22,7 +22,7 @@
   globalThis.__WA_LOAD_MAIN__ = true;
 })();
 
-const VERSION = '0.6.4';
+const VERSION = '0.6.8';
 
 // MARK: self-bootstrap
 // When the SW force-reinjects this file, the browser may skip re-executing

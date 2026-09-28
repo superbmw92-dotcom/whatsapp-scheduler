@@ -35,6 +35,9 @@ spike-extension/package-lock.json
 # Local-only docs that don't belong in the public repo
 IDEA.md
 
+# Git worktrees live inside the repo dir; never track them
+/.worktrees/
+
 # Throwaway scratch files created during interactive sessions
 # (e.g. ".commit-msg-draft.txt" used as a commit message scratchpad
 # while grilling a release — never part of the project).

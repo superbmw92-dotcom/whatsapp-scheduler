@@ -2,8 +2,8 @@
 
 ### VERSION RULE (critical)
 On **any** change to the extension, bump `VERSION` in **BOTH** files in lockstep:
-- `spike-extension/main-world.js`
-- `spike-extension/manifest.json`
+- `spike-extension/injected/main-world.js` (`const VERSION = '...'`)
+- `spike-extension/manifest.json` (`"version"`)
 
 User contract: "有任何的改进都要更新版本号". **Bumping only one = silent Reload failure** — Edge reloads only one layer and the extension breaks invisibly. Verify both before every commit.
 
